@@ -8,13 +8,15 @@ const connectDB = require("./config/db");
 dotenv.config();
 
 const app = express();
-
+const restaurantRoutes = require("./routes/restaurantRoutes");
 // Middleware
 app.use(cors());
 app.use(express.json());
 app.use('/api/superadmin', require('./routes/superAdminRoutes'));
 app.use(express.urlencoded({ extended: true }));
 app.use(require('./middleware/error'));
+app.use("/api/restaurants", restaurantRoutes);
+
 
 // Test Route
 app.get("/", (req, res) => {
