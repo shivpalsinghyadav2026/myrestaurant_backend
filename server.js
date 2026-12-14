@@ -16,6 +16,7 @@ app.use('/api/superadmin', require('./routes/superAdminRoutes'));
 app.use(express.urlencoded({ extended: true }));
 app.use(require('./middleware/error'));
 app.use("/api/restaurants", restaurantRoutes);
+app.use("/api/plans", require("./routes/planRoutes"));
 
 
 // Test Route
