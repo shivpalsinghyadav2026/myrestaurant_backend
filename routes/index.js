@@ -1,0 +1,1 @@
+router.use('/superadmin', require('./superAdminRoutes'));
