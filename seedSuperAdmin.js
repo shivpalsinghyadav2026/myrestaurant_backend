@@ -10,9 +10,22 @@ const SuperAdmin = require('./models/SuperAdmin');
     process.exit(1);
   }
   await mongoose.connect(MONGO_URI);
+  await SuperAdmin.init();
   const username = SUPERADMIN_USERNAME.toLowerCase().trim();
-  if (await SuperAdmin.exists({ username })) {
-    console.log(`Superadmin "${username}" already exists. Nothing changed.`);
+  const count = await SuperAdmin.countDocuments();
+  if (count > 1) {
+    console.error('Multiple superadmin accounts exist. Remove extras before seeding.');
+    await mongoose.disconnect();
+    process.exit(1);
+  }
+
+  const existing = await SuperAdmin.findOne();
+  if (existing) {
+    await SuperAdmin.collection.updateOne(
+      { _id: existing._id },
+      { $set: { singleton: 'only' } }
+    );
+    console.log(`Superadmin "${existing.username}" already exists. Nothing changed.`);
   } else {
     await SuperAdmin.create({ name: 'Super Admin', username, password: await bcrypt.hash(SUPERADMIN_PASSWORD, 10) });
     console.log(`Superadmin "${username}" created.`);
