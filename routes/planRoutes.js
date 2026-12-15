@@ -3,29 +3,29 @@ const router = require("express").Router();
 const { protectSuperAdmin } = require("../middleware/superAdminAuth");
 
 const {
-  getPlans,
-  getPlanById,
-  addPlan,
-  updatePlan,
-  deletePlan,
+  list,
+  getById,
+  create,
+  update,
+  remove,
 } = require("../controllers/planController");
 
 // All routes require Super Admin login
 router.use(protectSuperAdmin);
 
 // GET ALL PLANS
-router.get("/", getPlans);
+router.get("/", list);
 
 // GET SINGLE PLAN
-router.get("/:id", getPlanById);
+router.get("/:id", getById);
 
 // ADD PLAN
-router.post("/", addPlan);
+router.post("/", create);
 
 // UPDATE PLAN
-router.put("/:id", updatePlan);
+router.put("/:id", update);
 
 // DELETE PLAN
-router.delete("/:id", deletePlan);
+router.delete("/:id", remove);
 
 module.exports = router;

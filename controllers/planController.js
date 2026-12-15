@@ -4,17 +4,34 @@ const asyncHandler = require('../middleware/asyncHandler');
 
 const num = (v) => (v === '' || v === undefined || v === null ? NaN : Number(v));
 
-const mongoose = require('mongoose');
+const clean = (b) => {
+  const name = String(b.name || '').trim();
+  const price = num(b.price);
+  const validity = num(b.validity);
+  if (!name) return { error: 'Plan name is required' };
+  if (!Number.isFinite(price) || price < 0) return { error: 'Invalid price' };
+  if (!Number.isInteger(validity) || validity < 1) return { error: 'Invalid validity' };
+  if (b.status !== undefined && !['active', 'inactive'].includes(b.status))
+    return { error: 'Invalid plan status' };
+  if (b.features !== undefined && (!Array.isArray(b.features) || !b.features.every((f) => typeof f === 'string')))
+    return { error: 'Features must be an array of strings' };
 
-// A plan is only: name, price, how many days of access, features text, active/inactive.
-// No limit on devices, staff or orders. Access depends only on the expiry date.
-module.exports = mongoose.model('Plan', new mongoose.Schema({
-  name: { type: String, required: true, unique: true, trim: true },
-  price: { type: Number, required: true, min: 0 },
-  validity: { type: Number, required: true, min: 1 },   // days of access
-  features: { type: [String], default: [] },
-  status: { type: String, enum: ['active', 'inactive'], default: 'active' },
-}, { timestamps: true }));
+  return {
+    data: {
+      name,
+      price,
+      validity,
+      features: b.features === undefined ? [] : b.features,
+      status: b.status || 'active',
+    },
+  };
+};
+
+exports.getById = asyncHandler(async (req, res) => {
+  const plan = await Plan.findById(req.params.id);
+  if (!plan) return res.status(404).json({ success: false, message: 'Plan not found' });
+  res.json({ success: true, plan });
+});
 
 exports.list = asyncHandler(async (req, res) => res.json({ success: true, plans: await Plan.find().sort('price') }));
 

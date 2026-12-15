@@ -1,0 +1,25 @@
+const mongoose = require('mongoose');
+
+module.exports = mongoose.model('Payment', new mongoose.Schema({
+  invoiceNo: { type: String, required: true, unique: true },
+  restaurant: { type: mongoose.Schema.Types.ObjectId, ref: 'Restaurant', required: true },
+  restaurantCode: String,
+  restaurantName: String,
+  ownerName: String,
+  phone: String,
+  email: String,
+  city: String,
+  gstNo: String,
+  type: { type: String, enum: ['New', 'Renewal'], required: true },
+  plan: { type: String, required: true },
+  periodStart: { type: Date, required: true },
+  periodEnd: { type: Date, required: true },
+  amount: { type: Number, required: true, min: 0 },
+  gstPercent: { type: Number, default: 0, min: 0 },
+  gstAmount: { type: Number, default: 0, min: 0 },
+  total: { type: Number, required: true, min: 0 },
+  mode: { type: String, enum: ['Online', 'Cash'], required: true },
+  reference: { type: String, default: '' },
+  note: { type: String, default: '' },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'SuperAdmin' },
+}, { timestamps: true }));
