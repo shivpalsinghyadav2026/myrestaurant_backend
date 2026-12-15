@@ -1,320 +1,263 @@
+const mongoose = require('mongoose');
+const bcrypt = require('bcryptjs');
+const Restaurant = require('../models/Restaurant');
+const User = require('../models/User');
+const Payment = require('../models/Payment');
+const Counter = require('../models/Counter');
+const Plan = require('../models/Plan');
+const { DAY } = require('../utils/subscription');
+const { generatePassword, loginLink } = require('../utils/credentials');
 
-const mongoose = require("mongoose");
-const Restaurant = require("../models/Restaurant");
+const MODES = ['Online', 'Cash'];
+const round2 = (n) => Math.round(n * 100) / 100;
+const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
+const fail = (res, status, message) => res.status(status).json({ success: false, message });
+const serverError = (res, error) =>
+  error && error.code === 11000
+    ? fail(res, 409, 'Email, phone or ID already registered')
+    : res.status(500).json({ success: false, message: error.message });
 
-// ADD RESTAURANT
+// one ledger row (payment + invoice number)
+async function recordPayment({ restaurant, type, plan, periodStart, periodEnd, amount, mode, reference, note, admin }) {
+  const gstPercent = Number(process.env.GST_PERCENT || 0);
+  const gstAmount = round2((amount * gstPercent) / 100);
+  return Payment.create({
+    invoiceNo: await Counter.nextCode('invoice', 'INV'),
+    restaurant: restaurant._id, restaurantCode: restaurant.code, restaurantName: restaurant.restaurantName,
+    ownerName: restaurant.ownerName, phone: restaurant.phone, email: restaurant.email, city: restaurant.city, gstNo: restaurant.gst,
+    type, plan, periodStart, periodEnd, amount, gstPercent, gstAmount, total: round2(amount + gstAmount),
+    mode, reference: String(reference || '').trim(), note: String(note || '').trim(), createdBy: admin ? admin._id : undefined,
+  });
+}
+
+const credentials = (r, password) => ({
+  loginId: r.code, password, link: loginLink(r.code), note: 'Shown only once. Give these to the customer.',
+});
+
+// ADD RESTAURANT  -> server generates ID, temporary password, login link and expiry date
 const addRestaurant = async (req, res) => {
   try {
-    const {
-      restaurantName,
-      ownerName,
-      phone,
-      email,
-      city,
-      gst,
-      plan,
-      paymentReceived,
-    } = req.body;
+    const b = req.body || {};
+    const restaurantName = String(b.restaurantName || '').trim();
+    const ownerName = String(b.ownerName || '').trim();
+    const phone = String(b.phone || '').trim();
+    const email = String(b.email || '').trim().toLowerCase();
+    const city = String(b.city || '').trim();
 
-    if (!restaurantName || !ownerName || !phone || !email || !city) {
-      return res.status(400).json({
-        success: false,
-        message: "Please fill all required fields",
-      });
-    }
+    if (!restaurantName || !ownerName || !phone || !email || !city) return fail(res, 400, 'Please fill all required fields');
+    if (!/^\d{10}$/.test(phone)) return fail(res, 400, 'Enter a valid 10-digit phone number');
+    if (!/^\S+@\S+\.\S+$/.test(email)) return fail(res, 400, 'Enter a valid email');
 
-    if (plan && !["Basic", "Pro"].includes(plan)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid plan selected",
-      });
-    }
+    const planDoc = await Plan.findOne({ name: b.plan, status: 'active' });
+    if (!planDoc) return fail(res, 400, 'Please select an active plan');
 
-    const normalizedEmail = email.trim().toLowerCase();
-    const normalizedPhone = phone.trim();
+    const paid = b.paymentReceived === true;
+    if (paid && !MODES.includes(b.mode)) return fail(res, 400, 'Choose how the payment was made: Online or Cash');
 
-    const existing = await Restaurant.findOne({
-      $or: [
-        { email: normalizedEmail },
-        { phone: normalizedPhone },
-      ],
-    });
+    if (await Restaurant.exists({ $or: [{ email }, { phone }] })) return fail(res, 409, 'Email or phone already registered');
 
-    if (existing) {
-      return res.status(409).json({
-        success: false,
-        message: "Email or phone already registered",
-      });
-    }
+    const days = paid ? planDoc.validity : Number(process.env.TRIAL_DAYS || 7);
+    const startDate = new Date();
+    const expiryDate = new Date(startDate.getTime() + days * DAY);
 
     const restaurant = await Restaurant.create({
-      restaurantName: restaurantName.trim(),
-      ownerName: ownerName.trim(),
-      phone: normalizedPhone,
-      email: normalizedEmail,
-      city: city.trim(),
-      gst: gst || "",
-      plan: plan || "Basic",
-      paymentReceived: paymentReceived === true,
-      isActive: true,
+      code: await Counter.nextCode('restaurant', 'RST'),
+      restaurantName, ownerName, phone, email, city, gst: String(b.gst || '').trim(),
+      plan: planDoc.name, paymentReceived: paid, isActive: true, isTrial: !paid, startDate, expiryDate,
     });
+
+    const password = generatePassword();
+    let payment = null;
+    try {
+      await User.create({
+        name: ownerName, username: restaurant.code.toLowerCase(), password: await bcrypt.hash(password, 10),
+        role: 'owner', restaurant: restaurant._id, mustChangePassword: true,
+      });
+      if (paid) {
+        const amount = b.amount !== undefined && b.amount !== '' ? Number(b.amount) : planDoc.price;
+        if (!(amount >= 0)) throw new Error('Invalid amount');
+        payment = await recordPayment({ restaurant, type: 'New', plan: planDoc.name, periodStart: startDate, periodEnd: expiryDate, amount, mode: b.mode, reference: b.reference, note: b.note, admin: req.superAdmin });
+      }
+    } catch (e) { // never leave a half-created restaurant behind
+      await User.deleteMany({ restaurant: restaurant._id });
+      await Restaurant.deleteOne({ _id: restaurant._id });
+      throw e;
+    }
 
     res.status(201).json({
       success: true,
-      message: "Restaurant added successfully",
-      restaurant,
+      message: paid ? `Restaurant added. Access is active for ${days} days.` : `Restaurant added with a ${days}-day trial.`,
+      restaurant, credentials: credentials(restaurant, password), payment,
     });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+    serverError(res, error);
   }
 };
 
-// GET ALL RESTAURANTS
+// GET ALL RESTAURANTS (each one carries status, daysLeft and expiryDate)
 const getRestaurants = async (req, res) => {
   try {
-    const restaurants = await Restaurant.find().sort({
-      createdAt: -1,
-    });
-
-    res.status(200).json({
-      success: true,
-      total: restaurants.length,
-      restaurants,
-    });
+    const restaurants = await Restaurant.find().sort({ createdAt: -1 });
+    res.status(200).json({ success: true, total: restaurants.length, restaurants });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+    serverError(res, error);
   }
 };
 
-// GET SINGLE RESTAURANT
+// GET SINGLE RESTAURANT (with its payment history)
 const getRestaurantById = async (req, res) => {
   try {
     const { id } = req.params;
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid restaurant ID",
-      });
-    }
-
+    if (!isValidId(id)) return fail(res, 400, 'Invalid restaurant ID');
     const restaurant = await Restaurant.findById(id);
-
-    if (!restaurant) {
-      return res.status(404).json({
-        success: false,
-        message: "Restaurant not found",
-      });
-    }
-
-    res.status(200).json({
-      success: true,
-      restaurant,
-    });
+    if (!restaurant) return fail(res, 404, 'Restaurant not found');
+    const payments = await Payment.find({ restaurant: restaurant._id }).sort({ createdAt: -1 });
+    res.status(200).json({ success: true, restaurant, payments });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+    serverError(res, error);
   }
 };
 
-// UPDATE RESTAURANT
+// UPDATE DETAILS (plan and expiry change only through renew)
 const updateRestaurant = async (req, res) => {
   try {
     const { id } = req.params;
+    if (!isValidId(id)) return fail(res, 400, 'Invalid restaurant ID');
 
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid restaurant ID",
-      });
-    }
+    const restaurant = await Restaurant.findById(id);
+    if (!restaurant) return fail(res, 404, 'Restaurant not found');
 
-    const allowedFields = [
-      "restaurantName",
-      "ownerName",
-      "phone",
-      "email",
-      "city",
-      "gst",
-      "plan",
-      "paymentReceived",
-    ];
+    const b = req.body || {};
+    const next = {};
+    ['restaurantName', 'ownerName', 'city', 'gst'].forEach((k) => { if (b[k] !== undefined) next[k] = String(b[k]).trim(); });
+    if (b.phone !== undefined) next.phone = String(b.phone).trim();
+    if (b.email !== undefined) next.email = String(b.email).trim().toLowerCase();
 
-    const updateData = {};
+    for (const k of ['restaurantName', 'ownerName', 'city']) if (next[k] !== undefined && !next[k]) return fail(res, 400, `${k} cannot be empty`);
+    if (next.phone !== undefined && !/^\d{10}$/.test(next.phone)) return fail(res, 400, 'Enter a valid 10-digit phone number');
+    if (next.email !== undefined && !/^\S+@\S+\.\S+$/.test(next.email)) return fail(res, 400, 'Enter a valid email');
 
-    allowedFields.forEach((field) => {
-      if (req.body[field] !== undefined) {
-        updateData[field] = req.body[field];
-      }
-    });
+    const dup = [];
+    if (next.email) dup.push({ email: next.email });
+    if (next.phone) dup.push({ phone: next.phone });
+    if (dup.length && (await Restaurant.findOne({ _id: { $ne: id }, $or: dup }))) return fail(res, 409, 'Email or phone already used by another restaurant');
 
-    if (
-      updateData.restaurantName !== undefined &&
-      !String(updateData.restaurantName).trim()
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Restaurant name cannot be empty",
-      });
-    }
+    Object.assign(restaurant, next);
+    await restaurant.save();
+    if (next.ownerName) await User.updateOne({ restaurant: restaurant._id, role: 'owner' }, { name: next.ownerName });
 
-    if (
-      updateData.plan &&
-      !["Basic", "Pro"].includes(updateData.plan)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid plan selected",
-      });
-    }
-
-    if (updateData.email !== undefined) {
-      updateData.email = String(updateData.email).trim().toLowerCase();
-    }
-
-    if (updateData.phone !== undefined) {
-      updateData.phone = String(updateData.phone).trim();
-    }
-
-    const duplicateConditions = [];
-
-    if (updateData.email) {
-      duplicateConditions.push({ email: updateData.email });
-    }
-
-    if (updateData.phone) {
-      duplicateConditions.push({ phone: updateData.phone });
-    }
-
-    if (duplicateConditions.length > 0) {
-      const duplicate = await Restaurant.findOne({
-        _id: { $ne: id },
-        $or: duplicateConditions,
-      });
-
-      if (duplicate) {
-        return res.status(409).json({
-          success: false,
-          message: "Email or phone already used by another restaurant",
-        });
-      }
-    }
-
-    const restaurant = await Restaurant.findByIdAndUpdate(
-      id,
-      updateData,
-      {
-        new: true,
-        runValidators: true,
-      }
-    );
-
-    if (!restaurant) {
-      return res.status(404).json({
-        success: false,
-        message: "Restaurant not found",
-      });
-    }
-
-    res.status(200).json({
-      success: true,
-      message: "Restaurant updated successfully",
-      restaurant,
-    });
+    res.status(200).json({ success: true, message: 'Restaurant updated successfully', restaurant });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+    serverError(res, error);
   }
 };
 
-// ACTIVATE / SUSPEND RESTAURANT
+// SUSPEND / ACTIVATE (stop before the expiry date, or start again)
 const updateRestaurantStatus = async (req, res) => {
   try {
     const { id } = req.params;
-    const { isActive } = req.body;
+    const { isActive, reason } = req.body || {};
+    if (!isValidId(id)) return fail(res, 400, 'Invalid restaurant ID');
+    if (typeof isActive !== 'boolean') return fail(res, 400, 'isActive must be true or false');
 
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid restaurant ID",
-      });
-    }
+    const update = isActive
+      ? { isActive: true, suspendReason: '', suspendedAt: null }
+      : { isActive: false, suspendReason: String(reason || '').trim(), suspendedAt: new Date() };
 
-    if (typeof isActive !== "boolean") {
-      return res.status(400).json({
-        success: false,
-        message: "isActive must be true or false",
-      });
-    }
-
-    const restaurant = await Restaurant.findByIdAndUpdate(
-      id,
-      { isActive },
-      { new: true }
-    );
-
-    if (!restaurant) {
-      return res.status(404).json({
-        success: false,
-        message: "Restaurant not found",
-      });
-    }
+    const restaurant = await Restaurant.findByIdAndUpdate(id, update, { new: true });
+    if (!restaurant) return fail(res, 404, 'Restaurant not found');
 
     res.status(200).json({
       success: true,
-      message: isActive
-        ? "Restaurant activated successfully"
-        : "Restaurant suspended successfully",
+      message: isActive ? 'Restaurant activated successfully' : 'Restaurant suspended successfully',
       restaurant,
     });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+    serverError(res, error);
   }
 };
 
-// DELETE RESTAURANT
-const deleteRestaurant = async (req, res) => {
+// RENEW  { plan?, days?, amount?, mode, reference?, note? }
+const renewRestaurant = async (req, res) => {
   try {
     const { id } = req.params;
+    if (!isValidId(id)) return fail(res, 400, 'Invalid restaurant ID');
+    const r = await Restaurant.findById(id);
+    if (!r) return fail(res, 404, 'Restaurant not found');
 
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid restaurant ID",
-      });
-    }
+    const b = req.body || {};
+    const planDoc = await Plan.findOne({ name: b.plan || r.plan, status: 'active' });
+    if (!planDoc) return fail(res, 400, 'This plan is not active. Choose an active plan');
+    if (!MODES.includes(b.mode)) return fail(res, 400, 'Choose how the payment was made: Online or Cash');
 
-    const restaurant = await Restaurant.findByIdAndDelete(id);
+    const days = b.days !== undefined && b.days !== '' ? Number(b.days) : planDoc.validity;
+    const amount = b.amount !== undefined && b.amount !== '' ? Number(b.amount) : planDoc.price;
+    if (!(days >= 1 && days <= 3650)) return fail(res, 400, 'Days must be between 1 and 3650');
+    if (!(amount >= 0)) return fail(res, 400, 'Invalid amount');
 
-    if (!restaurant) {
-      return res.status(404).json({
-        success: false,
-        message: "Restaurant not found",
-      });
+    // still running -> new days go on top of the current expiry (nothing is lost); expired -> counts from today
+    const base = new Date(Math.max(r.expiryDate ? new Date(r.expiryDate).getTime() : 0, Date.now()));
+    const periodEnd = new Date(base.getTime() + days * DAY);
+
+    const before = { plan: r.plan, expiryDate: r.expiryDate, isTrial: r.isTrial, paymentReceived: r.paymentReceived };
+    r.plan = planDoc.name; r.expiryDate = periodEnd; r.isTrial = false; r.paymentReceived = true;
+    if (!r.startDate) r.startDate = base;
+    await r.save();
+
+    let payment;
+    try {
+      payment = await recordPayment({ restaurant: r, type: 'Renewal', plan: planDoc.name, periodStart: base, periodEnd, amount, mode: b.mode, reference: b.reference, note: b.note, admin: req.superAdmin });
+    } catch (e) { // payment was not recorded -> take the extension back
+      Object.assign(r, before);
+      await r.save();
+      throw e;
     }
 
     res.status(200).json({
       success: true,
-      message: "Restaurant deleted successfully",
+      message: `Renewed until ${periodEnd.toLocaleDateString('en-IN')}`,
+      restaurant: r, payment,
+      warning: r.isActive === false ? 'This restaurant is still suspended. Activate it to let them log in.' : undefined,
     });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+    serverError(res, error);
+  }
+};
+
+// NEW TEMPORARY PASSWORD + LINK (old password stops working). Used by the "Invite" button.
+const resetRestaurantPassword = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!isValidId(id)) return fail(res, 400, 'Invalid restaurant ID');
+    const restaurant = await Restaurant.findById(id);
+    if (!restaurant) return fail(res, 404, 'Restaurant not found');
+    if (!restaurant.code) return fail(res, 400, 'This is an old record without a login ID. Delete it and add the restaurant again.');
+
+    const owner = await User.findOne({ restaurant: restaurant._id, role: 'owner' });
+    if (!owner) return fail(res, 404, 'Owner account not found');
+
+    const password = generatePassword();
+    owner.password = await bcrypt.hash(password, 10);
+    owner.mustChangePassword = true;
+    await owner.save();
+
+    res.status(200).json({ success: true, message: 'New login details generated', restaurant, credentials: credentials(restaurant, password) });
+  } catch (error) {
+    serverError(res, error);
+  }
+};
+
+// DELETE (users are removed too; payment history stays in the ledger)
+const deleteRestaurant = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!isValidId(id)) return fail(res, 400, 'Invalid restaurant ID');
+    const restaurant = await Restaurant.findByIdAndDelete(id);
+    if (!restaurant) return fail(res, 404, 'Restaurant not found');
+    await User.deleteMany({ restaurant: restaurant._id });
+    res.status(200).json({ success: true, message: 'Restaurant deleted successfully' });
+  } catch (error) {
+    serverError(res, error);
   }
 };
 
@@ -324,5 +267,7 @@ module.exports = {
   getRestaurantById,
   updateRestaurant,
   updateRestaurantStatus,
+  renewRestaurant,
+  resetRestaurantPassword,
   deleteRestaurant,
 };
