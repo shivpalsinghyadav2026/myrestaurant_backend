@@ -1,5 +1,7 @@
 const crypto = require('crypto');
 
+exports.generateLoginId = () => String(crypto.randomInt(1_000_000_000, 10_000_000_000));
+
 exports.generatePassword = (length = 12) => {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
   const bytes = crypto.randomBytes(length);
@@ -9,6 +11,6 @@ exports.generatePassword = (length = 12) => {
 };
 
 exports.loginLink = (loginId) => {
-  const base = (process.env.LOGIN_URL || process.env.FRONTEND_URL || 'http://localhost:5173/login').replace(/\/+$/, '');
-  return `${base}?loginId=${encodeURIComponent(loginId)}`;
+  const base = 'https://my-restaurant-fawn.vercel.app';
+  return `${base}/?loginId=${encodeURIComponent(loginId)}`;
 };

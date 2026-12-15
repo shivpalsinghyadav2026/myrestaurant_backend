@@ -6,7 +6,7 @@ const Payment = require('../models/Payment');
 const Counter = require('../models/Counter');
 const Plan = require('../models/Plan');
 const { DAY } = require('../utils/subscription');
-const { generatePassword, loginLink } = require('../utils/credentials');
+const { generateLoginId, generatePassword, loginLink } = require('../utils/credentials');
 
 const MODES = ['Online', 'Cash'];
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -34,6 +34,19 @@ const credentials = (r, password) => ({
   loginId: r.code, password, link: loginLink(r.code), note: 'Shown only once. Give these to the customer.',
 });
 
+const createRestaurant = async (data) => {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      return await Restaurant.create({ ...data, code: generateLoginId() });
+    } catch (error) {
+      const codeCollision = error && error.code === 11000 &&
+        (error.keyPattern?.code || error.keyValue?.code);
+      if (!codeCollision) throw error;
+    }
+  }
+  throw new Error('Unable to generate a unique login ID');
+};
+
 // ADD RESTAURANT  -> server generates ID, temporary password, login link and expiry date
 const addRestaurant = async (req, res) => {
   try {
@@ -60,8 +73,7 @@ const addRestaurant = async (req, res) => {
     const startDate = new Date();
     const expiryDate = new Date(startDate.getTime() + days * DAY);
 
-    const restaurant = await Restaurant.create({
-      code: await Counter.nextCode('restaurant', 'RST'),
+    const restaurant = await createRestaurant({
       restaurantName, ownerName, phone, email, city, gst: String(b.gst || '').trim(),
       plan: planDoc.name, paymentReceived: paid, isActive: true, isTrial: !paid, startDate, expiryDate,
     });
