@@ -265,8 +265,14 @@ test('orders and KOT APIs enforce pricing, roles, isolation, payments and audit 
 
   assert.equal((await request('/api/menu')).status, 200);
   assert.equal((await request('/api/tables')).status, 200);
-  assert.equal((await request('/api/menu', { role: 'manager' })).status, 403);
-  assert.equal((await request('/api/tables', { role: 'manager' })).status, 403);
+  assert.equal((await request('/api/menu', { role: 'manager' })).status, 200);
+  assert.equal((await request('/api/tables', { role: 'manager' })).status, 200);
+  assert.equal((await request('/api/menu', { role: 'waiter' })).status, 200);
+  assert.equal((await request('/api/tables', { role: 'waiter' })).status, 200);
+  assert.equal((await request('/api/menu', { role: 'kitchen' })).status, 403);
+  assert.equal((await request('/api/tables', { role: 'kitchen' })).status, 403);
+  assert.equal((await request('/api/menu', { role: 'manager', method: 'POST', body: {} })).status, 403);
+  assert.equal((await request('/api/tables', { role: 'manager', method: 'POST', body: {} })).status, 403);
 
   const managerId = toId(users[1]);
   assert.equal((await request('/api/orders/discount-permissions', { role: 'owner' })).body.managers[0].canApplyDiscount, false);

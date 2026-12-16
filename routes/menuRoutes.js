@@ -1,14 +1,21 @@
 
 const router = require('express').Router();
 
-const { protectUser } = require('../middleware/userAuth');
+const authorizeRoles = require('../middleware/authorizeRoles');
+const { authenticateRestaurantUser, protectUser } = require('../middleware/userAuth');
 const menuController = require('../controllers/menuController');
 
-// All menu APIs require restaurant owner authentication
+router.get(
+  '/',
+  authenticateRestaurantUser,
+  authorizeRoles('owner', 'manager', 'waiter', 'cashier'),
+  menuController.getMenus
+);
+
+// Menu writes and item details remain owner-only.
 router.use(protectUser);
 
 router.post('/', menuController.addMenu);
-router.get('/', menuController.getMenus);
 router.get('/:id', menuController.getMenuById);
 router.put('/:id', menuController.updateMenu);
 router.delete('/:id', menuController.deleteMenu);
