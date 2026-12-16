@@ -18,6 +18,7 @@ app.use(require('./middleware/error'));
 app.use('/api/auth', require('./routes/authRoutes'));
 app.use("/api/restaurants", restaurantRoutes);
 app.use("/api/plans", require("./routes/planRoutes"));
+app.use("/api/menu", require("./routes/menuRoutes"));
 
 
 // Test Route
