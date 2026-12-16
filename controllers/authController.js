@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Restaurant = require('../models/Restaurant');
 const { accessCheck } = require('../utils/subscription');
+const asyncHandler = require('../middleware/asyncHandler');
 
 const clean = (user) => ({
   id: user._id,
@@ -36,6 +37,43 @@ exports.login = async (req, res) => {
     res.status(500).json({ message: error.message });
   }
 };
+
+exports.profile = asyncHandler(async (req, res) => {
+  const restaurant = await Restaurant.findById(req.user.restaurant);
+  if (!restaurant)
+    return res.status(404).json({ success: false, message: 'Restaurant profile not found' });
+
+  res.json({
+    success: true,
+    user: {
+      ...clean(req.user),
+      createdAt: req.user.createdAt,
+      updatedAt: req.user.updatedAt,
+    },
+    restaurant: {
+      id: restaurant._id,
+      code: restaurant.code,
+      restaurantName: restaurant.restaurantName,
+      ownerName: restaurant.ownerName,
+      phone: restaurant.phone,
+      email: restaurant.email,
+      city: restaurant.city,
+      gst: restaurant.gst,
+      plan: restaurant.plan,
+      paymentReceived: restaurant.paymentReceived,
+      isActive: restaurant.isActive,
+      isTrial: restaurant.isTrial,
+      startDate: restaurant.startDate,
+      expiryDate: restaurant.expiryDate,
+      suspendReason: restaurant.suspendReason,
+      suspendedAt: restaurant.suspendedAt,
+      status: restaurant.status,
+      daysLeft: restaurant.daysLeft,
+      createdAt: restaurant.createdAt,
+      updatedAt: restaurant.updatedAt,
+    },
+  });
+});
 
 exports.changePassword = async (req, res) => {
   try {
