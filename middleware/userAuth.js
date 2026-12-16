@@ -1,7 +1,9 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
-exports.protectUser = async (req, res, next) => {
+const restaurantRoles = new Set(['owner', 'manager', 'waiter', 'cashier', 'kitchen', 'staff']);
+
+const authenticateRestaurantUser = async (req, res, next) => {
   const authorization = req.headers.authorization;
   const bearer = typeof authorization === 'string'
     ? authorization.match(/^Bearer\s+(.+)$/i)
@@ -44,11 +46,11 @@ exports.protectUser = async (req, res, next) => {
     });
   }
 
-  if (decoded.role !== 'owner') {
+  if (!restaurantRoles.has(decoded.role)) {
     return res.status(403).json({
       success: false,
       code: 'FORBIDDEN',
-      message: 'This account does not have restaurant owner access.',
+      message: 'This account does not have restaurant staff access.',
     });
   }
 
@@ -80,3 +82,16 @@ exports.protectUser = async (req, res, next) => {
     return next(error);
   }
 };
+
+exports.authenticateRestaurantUser = authenticateRestaurantUser;
+exports.protectUser = (req, res, next) => authenticateRestaurantUser(req, res, (error) => {
+  if (error) return next(error);
+  if (req.user.role !== 'owner') {
+    return res.status(403).json({
+      success: false,
+      code: 'FORBIDDEN',
+      message: 'This account does not have restaurant owner access.',
+    });
+  }
+  return next();
+});

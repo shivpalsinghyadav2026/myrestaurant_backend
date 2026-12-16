@@ -9,6 +9,7 @@ const schema = new mongoose.Schema({
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   city: { type: String, required: true, trim: true },
   gst: { type: String, default: '', trim: true },
+  taxRate: { type: Number, default: 5, min: 0, max: 100 },
   plan: { type: String, default: 'Basic' },
   paymentReceived: { type: Boolean, default: false },
   isActive: { type: Boolean, default: true },                  // false = suspended by superadmin

@@ -6,9 +6,12 @@ module.exports = mongoose.model('User', new mongoose.Schema({
   password: { type: String, required: true },
   role: {
     type: String,
-    enum: ['owner', 'manager', 'staff'],
+    enum: ['owner', 'manager', 'waiter', 'cashier', 'kitchen', 'staff'],
     default: 'owner',
   },
   restaurant: { type: mongoose.Schema.Types.ObjectId, ref: 'Restaurant', required: true },
+  orderPermissions: {
+    canApplyDiscount: { type: Boolean, default: false },
+  },
   mustChangePassword: { type: Boolean, default: false },
 }, { timestamps: true }));

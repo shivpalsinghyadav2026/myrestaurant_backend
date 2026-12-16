@@ -5,12 +5,14 @@ const schema = new mongoose.Schema({
   seq: { type: Number, default: 1000 },
 });
 
-schema.statics.nextCode = async function (key, prefix) {
-  const counter = await this.findOneAndUpdate(
+schema.statics.nextCode = async function (key, prefix, session) {
+  const query = this.findOneAndUpdate(
     { key },
     { $inc: { seq: 1 }, $setOnInsert: { key } },
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );
+  if (session) query.session(session);
+  const counter = await query;
   return `${prefix}-${counter.seq}`;
 };
 

@@ -19,6 +19,8 @@ app.use("/api/restaurants", restaurantRoutes);
 app.use("/api/plans", require("./routes/planRoutes"));
 app.use("/api/menu", require("./routes/menuRoutes"));
 app.use('/api/tables', require('./routes/tableRoutes'));
+app.use('/api/orders', require('./routes/orderRoutes'));
+app.use('/api/kots', require('./routes/kitchenTicketRoutes'));
 
 
 // Test Route

@@ -1,5 +1,6 @@
-
+const mongoose = require('mongoose');
 const Table = require('../models/Table');
+const Order = require('../models/Order');
 
 // ADD TABLE
 exports.addTable = async (req, res) => {
@@ -277,6 +278,25 @@ exports.updateTableStatus = async (req, res) => {
 // DELETE TABLE
 exports.deleteTable = async (req, res) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid table ID'
+      });
+    }
+
+    const activeOrder = await Order.exists({
+      restaurantId: req.user.restaurant,
+      tableId: req.params.id,
+      status: { $nin: ['Completed', 'Cancelled'] }
+    });
+    if (activeOrder) {
+      return res.status(409).json({
+        success: false,
+        message: 'Table cannot be deleted while it has active orders'
+      });
+    }
+
     const table = await Table.findOneAndDelete({
       _id: req.params.id,
       restaurantId: req.user.restaurant
