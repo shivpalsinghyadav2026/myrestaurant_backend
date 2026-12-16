@@ -14,7 +14,6 @@ app.use(cors());
 app.use(express.json());
 app.use('/api/superadmin', require('./routes/superAdminRoutes'));
 app.use(express.urlencoded({ extended: true }));
-app.use(require('./middleware/error'));
 app.use('/api/auth', require('./routes/authRoutes'));
 app.use("/api/restaurants", restaurantRoutes);
 app.use("/api/plans", require("./routes/planRoutes"));
@@ -29,6 +28,7 @@ app.get("/", (req, res) => {
     message: "My Restaurant Backend API is Running Successfully"
   });
 });
+app.use(require('./middleware/error'));
 
 // Start Server
 const PORT = process.env.PORT || 5000;

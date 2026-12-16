@@ -30,8 +30,8 @@ async function recordPayment({ restaurant, type, plan, periodStart, periodEnd, a
   });
 }
 
-const credentials = (r, password) => ({
-  loginId: r.code, password, link: loginLink(r.code), note: 'Shown only once. Give these to the customer.',
+const credentials = (r, password, loginId = r.code) => ({
+  loginId, password, link: loginLink(loginId), note: 'Shown only once. Give these to the customer.',
 });
 
 const createRestaurant = async (data) => {
@@ -243,8 +243,6 @@ const resetRestaurantPassword = async (req, res) => {
     if (!isValidId(id)) return fail(res, 400, 'Invalid restaurant ID');
     const restaurant = await Restaurant.findById(id);
     if (!restaurant) return fail(res, 404, 'Restaurant not found');
-    if (!restaurant.code) return fail(res, 400, 'This is an old record without a login ID. Delete it and add the restaurant again.');
-
     const owner = await User.findOne({ restaurant: restaurant._id, role: 'owner' });
     if (!owner) return fail(res, 404, 'Owner account not found');
 
@@ -253,7 +251,7 @@ const resetRestaurantPassword = async (req, res) => {
     owner.mustChangePassword = true;
     await owner.save();
 
-    res.status(200).json({ success: true, message: 'New login details generated', restaurant, credentials: credentials(restaurant, password) });
+    res.status(200).json({ success: true, message: 'New login details generated', restaurant, credentials: credentials(restaurant, password, owner.username) });
   } catch (error) {
     serverError(res, error);
   }

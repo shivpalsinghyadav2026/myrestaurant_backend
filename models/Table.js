@@ -24,13 +24,13 @@ const tableSchema = new mongoose.Schema(
 
     location: {
       type: String,
-      enum: ['indoor', 'outdoor', ''],
+      enum: ['indoor', 'outdoor', 'terrace', 'patio', ''],
       default: ''
     },
 
     type: {
       type: String,
-      enum: ['regular', 'vip'],
+      enum: ['regular', 'vip', 'family', 'couple', 'bar'],
       default: 'regular'
     },
 
