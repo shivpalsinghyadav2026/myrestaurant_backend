@@ -23,6 +23,10 @@ app.use('/api/orders', require('./routes/orderRoutes'));
 app.use('/api/kots', require('./routes/kitchenTicketRoutes'));
 app.use('/api/inventory', require('./routes/inventoryRoutes'));
 app.use('/api/staff', require('./routes/staffRoutes'));
+app.use('/api/expenses', require('./routes/expensesRoutes'));
+app.use('/api/ledger', require('./routes/ledgerRoutes'));
+app.use('/api/reports', require('./routes/reportsRoutes'));
+app.use('/api/dashboard', require('./routes/dashboardRoutes'));
 
 
 // Test Route
