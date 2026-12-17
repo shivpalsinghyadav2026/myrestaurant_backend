@@ -49,6 +49,8 @@ const orderSchema = new mongoose.Schema({
   },
   amountPaid: { type: Number, default: 0, min: 0 },
   amountRefunded: { type: Number, default: 0, min: 0 },
+  creditCustomerId: { type: mongoose.Schema.Types.ObjectId, ref: 'CreditCustomer', default: null },
+  creditSaleRecorded: { type: Boolean, default: false },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   confirmedAt: Date,
   cancelReason: { type: String, default: '', maxlength: 500 },

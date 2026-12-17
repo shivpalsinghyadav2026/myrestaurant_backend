@@ -17,4 +17,6 @@ router.get('/customers/:id', ledger.customer);
 router.put('/customers/:id', ledger.updateCustomer);
 router.post('/customers/:id/payment', ledger.payment);
 router.post('/customers/:id/adjust', ledger.adjust);
+router.post('/credit-sale', ledger.creditSale);
+router.post('/credit-refund', ledger.creditRefund);
 module.exports = router;

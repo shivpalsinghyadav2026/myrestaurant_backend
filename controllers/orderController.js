@@ -7,6 +7,8 @@ const OrderTransaction = require('../models/OrderTransaction');
 const Restaurant = require('../models/Restaurant');
 const Table = require('../models/Table');
 const User = require('../models/User');
+const CreditCustomer = require('../models/CreditCustomer');
+const LedgerEntry = require('../models/LedgerEntry');
 const withMongoTransaction = require('../utils/withMongoTransaction');
 
 const ORDER_STATUSES = ['Pending', 'Confirmed', 'Preparing', 'Ready', 'Served', 'Completed', 'Cancelled'];
@@ -633,6 +635,28 @@ const applyTransaction = async ({ req, kind }) => {
     else order.amountRefunded = roundMoney(order.amountRefunded + amount);
     order.paymentStatus = paymentStatusFor(order.amountPaid, order.amountRefunded, order.grandTotal);
     await order.save({ session });
+    if (kind === 'Refund' && order.creditSaleRecorded && order.creditCustomerId) {
+      const customer = await CreditCustomer.findOne({
+        _id: order.creditCustomerId,
+        restaurantId: req.user.restaurant,
+        totalDue: { $gte: amount },
+      }).session(session);
+      if (!customer) throw makeError(409, 'Credit customer due cannot cover this refund.', 'CREDIT_REFUND_EXCEEDS_DUE');
+      customer.totalDue = roundMoney(customer.totalDue - amount);
+      await customer.save({ session });
+      await LedgerEntry.create([{
+        restaurantId: req.user.restaurant,
+        customerId: customer._id,
+        type: 'ADJUSTMENT',
+        amount,
+        balanceAfter: customer.totalDue,
+        orderId: order._id,
+        billId: '',
+        note: `Refund for ${order.orderNumber}`,
+        createdBy: req.user._id,
+        createdByRole: req.user.role,
+      }], { session });
+    }
     return { transaction, order, replayed: false };
   });
 

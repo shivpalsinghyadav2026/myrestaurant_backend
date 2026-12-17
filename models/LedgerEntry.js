@@ -13,5 +13,8 @@ const schema = new mongoose.Schema({
   createdByRole: { type: String, required: true },
   date: { type: Date, default: Date.now, index: true },
 }, { timestamps: true });
-schema.index({ restaurantId: 1, billId: 1 });
+schema.index(
+  { restaurantId: 1, billId: 1 },
+  { unique: true, partialFilterExpression: { billId: { $type: 'string', $ne: '' } } }
+);
 module.exports = mongoose.model('LedgerEntry', schema);
