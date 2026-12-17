@@ -65,6 +65,7 @@ exports.login = async (req, res) => {
         role: staff.role,
         restaurant: staff.restaurantId,
         mustChangePassword: staff.mustChangePassword === true,
+        modulePermissions: Array.isArray(staff.modulePermissions) ? staff.modulePermissions : [],
       } : clean(user),
     });
   } catch (error) {
@@ -86,6 +87,7 @@ exports.profile = asyncHandler(async (req, res) => {
         role: req.user.role,
         restaurant: req.user.restaurantId,
         mustChangePassword: req.user.mustChangePassword === true,
+        modulePermissions: Array.isArray(req.user.modulePermissions) ? req.user.modulePermissions : [],
         createdAt: req.user.createdAt,
         updatedAt: req.user.updatedAt,
       }
@@ -148,7 +150,7 @@ exports.changePassword = async (req, res) => {
       success: true,
       message: 'Password changed successfully',
       user: req.accountType === 'staff'
-        ? { id: req.user._id, name: req.user.fullName, username: req.user.loginId, role: req.user.role, restaurant: req.user.restaurantId, mustChangePassword: false }
+        ? { id: req.user._id, name: req.user.fullName, username: req.user.loginId, role: req.user.role, restaurant: req.user.restaurantId, mustChangePassword: false, modulePermissions: Array.isArray(req.user.modulePermissions) ? req.user.modulePermissions : [] }
         : clean(req.user),
     });
   } catch (error) {

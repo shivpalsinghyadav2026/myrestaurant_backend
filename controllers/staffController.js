@@ -29,6 +29,7 @@ const publicStaff = (staff) => ({
   attendance: staff.attendance,
   role: staff.role,
   mustChangePassword: staff.mustChangePassword === true,
+  modulePermissions: Array.isArray(staff.modulePermissions) ? staff.modulePermissions : [],
 });
 
 const generatePassword = () => {
@@ -145,6 +146,22 @@ exports.status = asyncHandler(async (req, res) => {
   if (!staff) return res.status(404).json({ success: false, message: 'Staff member not found.' });
   if (!['Active', 'Inactive'].includes(req.body.status)) return res.status(400).json({ success: false, message: 'Status must be Active or Inactive.' });
   staff.status = req.body.status;
+  await staff.save();
+  res.json({ success: true, staff: publicStaff(staff) });
+});
+
+exports.modulePermissions = asyncHandler(async (req, res) => {
+  const staff = await Staff.findOne({ _id: req.params.id, restaurantId: req.user.restaurant });
+  if (!staff) return res.status(404).json({ success: false, message: 'Staff member not found.' });
+  if (staff.role !== 'manager') return res.status(400).json({ success: false, message: 'Module access can only be assigned to a Manager.' });
+  if (!Array.isArray(req.body.modulePermissions)) {
+    return res.status(400).json({ success: false, message: 'modulePermissions must be an array.' });
+  }
+  const allowed = ['orders', 'tables', 'billing', 'kitchen', 'inventory', 'ledger', 'expenses', 'staff', 'reports'];
+  if (req.body.modulePermissions.some((permission) => !allowed.includes(permission))) {
+    return res.status(400).json({ success: false, message: 'One or more selected modules are invalid.' });
+  }
+  staff.modulePermissions = [...new Set(req.body.modulePermissions)];
   await staff.save();
   res.json({ success: true, staff: publicStaff(staff) });
 });

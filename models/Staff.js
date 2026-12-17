@@ -16,6 +16,7 @@ const staffSchema = new mongoose.Schema({
   loginId: { type: String, required: true, trim: true },
   passwordHash: { type: String, required: true, select: false },
   mustChangePassword: { type: Boolean, default: true },
+  modulePermissions: { type: [String], default: [] },
 }, { timestamps: true });
 
 staffSchema.index({ restaurantId: 1, loginId: 1 }, { unique: true });

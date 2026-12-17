@@ -8,6 +8,7 @@ router.get('/', staff.list);
 router.get('/:id', staff.one);
 router.put('/:id', staff.update);
 router.patch('/:id/status', staff.status);
+router.patch('/:id/module-permissions', staff.modulePermissions);
 router.post('/:id/reset-password', staff.resetPassword);
 router.delete('/:id', staff.remove);
 
