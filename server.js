@@ -21,6 +21,7 @@ app.use("/api/menu", require("./routes/menuRoutes"));
 app.use('/api/tables', require('./routes/tableRoutes'));
 app.use('/api/orders', require('./routes/orderRoutes'));
 app.use('/api/kots', require('./routes/kitchenTicketRoutes'));
+app.use('/api/inventory', require('./routes/inventoryRoutes'));
 app.use('/api/staff', require('./routes/staffRoutes'));
 
 
