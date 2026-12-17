@@ -6,9 +6,9 @@ const authorizeRoles = require('../middleware/authorizeRoles');
 const { authenticateRestaurantUser, protectUser } = require('../middleware/userAuth');
 const tableController = require('../controllers/tableController');
 
-const tableReaders = authorizeRoles('owner', 'manager', 'waiter');
+const tableReaders = authorizeRoles('owner', 'manager', 'waiter', 'cashier');
 router.get('/', authenticateRestaurantUser, tableReaders, tableController.getTables);
-router.get('/:id', authenticateRestaurantUser, tableReaders, tableController.getTableById);
+router.get('/:id', authenticateRestaurantUser, authorizeRoles('owner'), tableController.getTableById);
 
 // Table writes remain owner-only.
 router.use(protectUser);
