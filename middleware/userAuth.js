@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const Staff = require('../models/Staff');
 
 const restaurantRoles = new Set(['owner', 'manager', 'waiter', 'cashier', 'kitchen', 'staff']);
 
@@ -55,7 +56,12 @@ const authenticateRestaurantUser = async (req, res, next) => {
   }
 
   try {
-    const user = await User.findById(decoded.id);
+    let user = await User.findById(decoded.id);
+    let accountType = 'user';
+    if (!user) {
+      user = await Staff.findById(decoded.id || decoded.userId).select('+passwordHash');
+      accountType = 'staff';
+    }
     if (!user) {
       return res.status(401).json({
         success: false,
@@ -65,9 +71,10 @@ const authenticateRestaurantUser = async (req, res, next) => {
     }
 
     // Older owner tokens may omit restaurant; all resource queries use the DB user record.
+    const restaurantId = accountType === 'staff' ? user.restaurantId : user.restaurant;
     if (
       user.role !== decoded.role ||
-      (decoded.restaurant && String(user.restaurant) !== String(decoded.restaurant))
+      ((decoded.restaurant || decoded.restaurantId) && String(restaurantId) !== String(decoded.restaurant || decoded.restaurantId))
     ) {
       return res.status(401).json({
         success: false,
@@ -77,6 +84,8 @@ const authenticateRestaurantUser = async (req, res, next) => {
     }
 
     req.user = user;
+    req.accountType = accountType;
+    if (accountType === 'staff') req.user.restaurant = user.restaurantId;
     return next();
   } catch (error) {
     return next(error);
@@ -95,3 +104,14 @@ exports.protectUser = (req, res, next) => authenticateRestaurantUser(req, res, (
   }
   return next();
 });
+
+exports.protectOwner = (req, res, next) => {
+  if (!req.user || req.accountType !== 'user' || req.user.role !== 'owner') {
+    return res.status(403).json({
+      success: false,
+      code: 'FORBIDDEN',
+      message: 'Only the restaurant owner can perform this action.',
+    });
+  }
+  return next();
+};

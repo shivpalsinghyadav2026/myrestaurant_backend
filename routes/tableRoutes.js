@@ -6,7 +6,7 @@ const authorizeRoles = require('../middleware/authorizeRoles');
 const { authenticateRestaurantUser, protectUser } = require('../middleware/userAuth');
 const tableController = require('../controllers/tableController');
 
-const tableReaders = authorizeRoles('owner', 'manager', 'waiter', 'cashier');
+const tableReaders = authorizeRoles('owner', 'manager', 'waiter');
 router.get('/', authenticateRestaurantUser, tableReaders, tableController.getTables);
 router.get('/:id', authenticateRestaurantUser, tableReaders, tableController.getTableById);
 
