@@ -19,4 +19,5 @@ router.get('/profit', reports.profit);
 router.get('/staff', reports.staff);
 router.get('/credit', reports.credit);
 router.get('/inventory', reports.inventory);
+router.get('/audit-logs', reports.auditLogs);
 module.exports = router;

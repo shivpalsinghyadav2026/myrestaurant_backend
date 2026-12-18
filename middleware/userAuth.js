@@ -1,6 +1,8 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Staff = require('../models/Staff');
+const mongoose = require('mongoose');
+const AuditLog = require('../models/AuditLog');
 
 const restaurantRoles = new Set(['owner', 'manager', 'waiter', 'cashier', 'kitchen', 'staff']);
 
@@ -86,6 +88,24 @@ const authenticateRestaurantUser = async (req, res, next) => {
     req.user = user;
     req.accountType = accountType;
     if (accountType === 'staff') req.user.restaurant = user.restaurantId;
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      const restaurant = restaurantId;
+      const actorId = user._id;
+      const actorName = user.fullName || user.name || user.username || '';
+      const actorRole = user.role;
+      res.once('finish', () => {
+        if (res.statusCode < 200 || res.statusCode >= 300 || mongoose.connection.readyState !== 1 || !req.route?.path) return;
+        AuditLog.create({
+          restaurantId: restaurant,
+          actorId,
+          actorName,
+          actorRole,
+          method: req.method,
+          resource: `${req.baseUrl}${req.route.path}`,
+          statusCode: res.statusCode,
+        }).catch(() => {});
+      });
+    }
     return next();
   } catch (error) {
     return next(error);

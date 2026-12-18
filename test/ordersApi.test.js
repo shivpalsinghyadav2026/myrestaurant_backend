@@ -13,6 +13,7 @@ const Order = require('../models/Order');
 const KitchenTicket = require('../models/KitchenTicket');
 const OrderTransaction = require('../models/OrderTransaction');
 const Counter = require('../models/Counter');
+const AuditLog = require('../models/AuditLog');
 
 class FakeQuery {
   constructor(getter) {
@@ -24,6 +25,7 @@ class FakeQuery {
 
   session() { return this; }
   select() { return this; }
+  populate() { return this; }
   sort(spec) { this.sortSpec = spec; return this; }
   skip(count) { this.offset = count; return this; }
   limit(count) { this.max = count; return this; }
@@ -151,6 +153,7 @@ test('orders and KOT APIs enforce pricing, roles, isolation, payments and audit 
   const orders = [];
   const tickets = [];
   const transactions = [];
+  const auditEntries = [];
   const counters = new Map();
 
   patch(User, 'findById', (id) => new FakeQuery(() => usersById.get(toId(id)) || null));
@@ -202,6 +205,9 @@ test('orders and KOT APIs enforce pricing, roles, isolation, payments and audit 
   }));
   patch(OrderTransaction, 'findOne', (filter) => new FakeQuery(() => transactions.find((entry) => matches(entry, filter)) || null));
   patch(OrderTransaction, 'find', (filter) => new FakeQuery(() => transactions.filter((entry) => matches(entry, filter))));
+  patch(OrderTransaction, 'countDocuments', (filter) => new FakeQuery(() => transactions.filter((entry) => matches(entry, filter)).length));
+  patch(AuditLog, 'find', (filter) => new FakeQuery(() => auditEntries.filter((entry) => matches(entry, filter))));
+  patch(AuditLog, 'countDocuments', (filter) => new FakeQuery(() => auditEntries.filter((entry) => matches(entry, filter)).length));
   patch(KitchenTicket, 'create', async (documents) => documents.map((data) => {
     const ticket = makeDocument({ reissueCount: 0, reissueHistory: [], ...data });
     tickets.push(ticket);
@@ -230,6 +236,7 @@ test('orders and KOT APIs enforce pricing, roles, isolation, payments and audit 
   app.use('/api/kots', require('../routes/kitchenTicketRoutes'));
   app.use('/api/menu', require('../routes/menuRoutes'));
   app.use('/api/tables', require('../routes/tableRoutes'));
+  app.use('/api/reports', require('../routes/reportsRoutes'));
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -303,6 +310,8 @@ test('orders and KOT APIs enforce pricing, roles, isolation, payments and audit 
   assert.equal(created.body.order.taxRate, 8);
   assert.equal(created.body.order.grandTotal, 21.6);
   assert.equal(tableA.status, 'occupied');
+  const activeOrderList = await request('/api/orders?active=true');
+  assert.ok(activeOrderList.body.orders.some((order) => toId(order) === orderId));
 
   const invalidTakeaway = await request('/api/orders', {
     method: 'POST',
@@ -367,6 +376,9 @@ test('orders and KOT APIs enforce pricing, roles, isolation, payments and audit 
     method: 'PATCH',
     body: { status: 'Preparing' },
   })).status, 200);
+  assert.notEqual((await request(`/api/orders/${orderId}/status`, {
+    role: 'waiter', method: 'PATCH', body: { status: 'Served' },
+  })).status, 200);
   assert.equal((await request(`/api/kots/${ticketId}/status`, {
     role: 'kitchen',
     method: 'PATCH',
@@ -379,11 +391,23 @@ test('orders and KOT APIs enforce pricing, roles, isolation, payments and audit 
     body: { amount: 5, method: 'Cash' },
   })).status, 403);
   assert.equal((await request('/api/orders', { role: 'kitchen' })).status, 403);
-  assert.equal((await request(`/api/orders/${orderId}/status`, {
-    role: 'waiter',
-    method: 'PATCH',
-    body: { status: 'Served' },
+  const storedOrder = orders.find((entry) => toId(entry) === orderId);
+  const storedTicket = tickets.find((entry) => toId(entry) === ticketId);
+  storedOrder.items.forEach((item) => { item._id = new mongoose.Types.ObjectId(); });
+  storedTicket.items.forEach((item) => { item._id = new mongoose.Types.ObjectId(); });
+  const [firstOrderItem] = storedOrder.items;
+  assert.equal((await request(`/api/orders/${orderId}/items/${firstOrderItem._id}/status`, {
+    role: 'waiter', method: 'PATCH', body: { status: 'Picked Up' },
+  })).body.order.status, 'Picked Up');
+  assert.equal((await request(`/api/orders/${orderId}/items/${firstOrderItem._id}/status`, {
+    role: 'waiter', method: 'PATCH', body: { status: 'Served' },
   })).body.order.status, 'Served');
+  assert.equal(tickets.find((ticket) => toId(ticket) === ticketId).status, 'Served');
+  assert.equal((await request(`/api/kots?orderId=${orderId}`, { role: 'kitchen' })).body.total, 0);
+  assert.equal((await request(`/api/kots?orderId=${orderId}&status=Served`, { role: 'kitchen' })).body.total, 1);
+  const billRequest = await request(`/api/orders/${orderId}/bill-request`, { role: 'waiter', method: 'POST' });
+  assert.equal(billRequest.status, 200);
+  assert.ok(billRequest.body.order.billRequestedAt);
 
   const partialPayment = await request(`/api/orders/${orderId}/payments`, {
     role: 'cashier',
@@ -412,6 +436,7 @@ test('orders and KOT APIs enforce pricing, roles, isolation, payments and audit 
     body: { amount: 16.6, method: 'UPI' },
   });
   assert.equal(fullPayment.body.order.paymentStatus, 'Paid');
+  assert.equal(tableA.status, 'occupied');
   assert.equal((await request(`/api/orders/${orderId}/status`, {
     role: 'cashier',
     method: 'PATCH',
@@ -445,6 +470,16 @@ test('orders and KOT APIs enforce pricing, roles, isolation, payments and audit 
   const history = await request(`/api/orders/${orderId}/history`);
   assert.equal(history.status, 200);
   assert.equal(history.body.transactions.length, 4);
+  const paymentHistory = await request('/api/orders/transactions?kind=Payment&limit=1');
+  assert.equal(paymentHistory.status, 200, JSON.stringify(paymentHistory.body));
+  assert.equal(paymentHistory.body.total, 2);
+  assert.equal(paymentHistory.body.transactions.length, 1);
+  auditEntries.push(makeDocument({ restaurantId: restaurantA, actorId: users[2]._id, actorName: 'Waiter A', actorRole: 'waiter', method: 'PATCH', resource: '/api/orders/:id/status', statusCode: 200 }));
+  auditEntries.push(makeDocument({ restaurantId: restaurantB, actorId: users[5]._id, actorName: 'Owner B', actorRole: 'owner', method: 'POST', resource: '/api/orders', statusCode: 201 }));
+  const auditPage = await request('/api/reports/audit-logs?role=waiter&limit=1');
+  assert.equal(auditPage.status, 200);
+  assert.equal(auditPage.body.total, 1);
+  assert.equal(auditPage.body.entries[0].actorName, 'Waiter A');
   assert.equal((await request(`/api/orders/${orderId}`)).body.order._id, orderId);
   assert.equal((await request(`/api/orders?search=ORD-1001&status=Completed`)).body.total, 1);
   const today = new Date().toISOString().slice(0, 10);

@@ -5,6 +5,7 @@ const ticketItemSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true },
   quantity: { type: Number, required: true, min: 1 },
   note: { type: String, default: '', trim: true, maxlength: 500 },
+  status: { type: String, enum: ['Pending', 'Preparing', 'Ready', 'Picked Up', 'Served', 'Cancelled'], default: 'Pending', index: true },
 });
 
 const ticketHistorySchema = new mongoose.Schema({
@@ -29,7 +30,7 @@ const kitchenTicketSchema = new mongoose.Schema({
   revision: { type: Number, required: true, min: 1, default: 1 },
   status: {
     type: String,
-    enum: ['Pending', 'Preparing', 'Ready', 'Cancelled'],
+    enum: ['Pending', 'Preparing', 'Ready', 'Picked Up', 'Served', 'Cancelled'],
     default: 'Pending',
     index: true,
   },
@@ -42,6 +43,6 @@ const kitchenTicketSchema = new mongoose.Schema({
 
 kitchenTicketSchema.index({ restaurantId: 1, ticketNumber: 1 }, { unique: true });
 kitchenTicketSchema.index({ restaurantId: 1, orderId: 1, revision: 1 }, { unique: true });
-kitchenTicketSchema.index({ restaurantId: 1, status: 1, createdAt: 1 });
+kitchenTicketSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
 
 module.exports = mongoose.model('KitchenTicket', kitchenTicketSchema);

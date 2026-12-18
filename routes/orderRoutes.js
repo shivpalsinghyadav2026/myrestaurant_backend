@@ -15,9 +15,12 @@ router.patch('/discount-permissions/:managerId', authorizeRoles('owner'), orders
 
 router.post('/', orderCreators, orders.createOrder);
 router.get('/', orderReaders, orders.listOrders);
+router.get('/transactions', authorizeRoles('owner', 'manager', 'cashier'), orders.listTransactions);
 router.get('/:id/history', orderReaders, orders.getOrderHistory);
 router.post('/:id/confirm', orderCreators, orders.confirmOrder);
+router.post('/:id/bill-request', authorizeRoles('owner', 'manager', 'waiter'), orders.requestBill);
 router.patch('/:id/status', orderReaders, orders.updateOrderStatus);
+router.patch('/:id/items/:itemId/status', authorizeRoles('owner', 'manager', 'waiter', 'kitchen'), orders.updateOrderItemStatus);
 router.post('/:id/payments', authorizeRoles('owner', 'manager', 'cashier'), orders.recordPayment);
 router.post('/:id/refunds', authorizeRoles('owner'), orders.recordRefund);
 router.patch('/:id', orderCreators, orders.updateOrder);

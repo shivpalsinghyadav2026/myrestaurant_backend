@@ -30,8 +30,20 @@ exports.customers = async (req, res) => {
 exports.customer = async (req, res) => {
   const customer = await CreditCustomer.findOne({ _id: req.params.id, restaurantId: rid(req) });
   if (!customer) return res.status(404).json({ success: false, message: 'Customer not found.' });
-  const history = await LedgerEntry.find({ restaurantId: rid(req), customerId: customer._id }).sort({ date: -1 });
-  res.json({ success: true, customer, history });
+  const filter = { restaurantId: rid(req), customerId: customer._id };
+  if (req.query.type) filter.type = req.query.type;
+  if (req.query.from || req.query.to) {
+    filter.date = {};
+    if (req.query.from) filter.date.$gte = new Date(req.query.from);
+    if (req.query.to) filter.date.$lte = new Date(req.query.to);
+  }
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+  const [history, total] = await Promise.all([
+    LedgerEntry.find(filter).sort({ date: -1 }).skip((page - 1) * limit).limit(limit),
+    LedgerEntry.countDocuments(filter),
+  ]);
+  res.json({ success: true, customer, history, page, limit, total });
 };
 
 exports.updateCustomer = async (req, res) => {

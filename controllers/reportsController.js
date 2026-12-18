@@ -5,29 +5,42 @@ const RawMaterial = require('../models/RawMaterial');
 const StockEntry = require('../models/StockEntry');
 const CreditCustomer = require('../models/CreditCustomer');
 const LedgerEntry = require('../models/LedgerEntry');
+const Table = require('../models/Table');
+const KitchenTicket = require('../models/KitchenTicket');
+const AuditLog = require('../models/AuditLog');
 
 const rid = (req) => req.user.restaurant;
 const range = (req) => {
   const now = new Date();
   let from;
-  if (req.query.from) from = new Date(req.query.from);
+  if (req.query.from) {
+    from = new Date(req.query.from);
+    if (Number.isNaN(from.getTime())) throw Object.assign(new Error('from date is invalid.'), { status: 400 });
+  }
   else if (req.query.range === 'today') { from = new Date(now); from.setHours(0,0,0,0); }
   else if (req.query.range === 'yesterday') { from = new Date(now); from.setDate(from.getDate() - 1); from.setHours(0,0,0,0); }
   else if (req.query.range === 'month') { from = new Date(now.getFullYear(), now.getMonth(), 1); }
   else { from = new Date(now); from.setDate(from.getDate() - 6); from.setHours(0,0,0,0); }
   const to = req.query.to ? new Date(req.query.to) : now;
+  if (Number.isNaN(to.getTime())) throw Object.assign(new Error('to date is invalid.'), { status: 400 });
+  if (req.query.to && /^\d{4}-\d{2}-\d{2}$/.test(req.query.to)) to.setHours(23, 59, 59, 999);
+  if (from && from > to) throw Object.assign(new Error('from must be earlier than to.'), { status: 400 });
   return { $gte: from, $lte: to };
 };
 const money = (n) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
 
 exports.sales = async (req, res) => {
   const filter = { restaurantId: rid(req), createdAt: range(req), status: { $ne: 'Cancelled' } };
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
   const [totals, byDay] = await Promise.all([
     Order.aggregate([{ $match: filter }, { $group: { _id: null, sales: { $sum: '$grandTotal' }, count: { $sum: 1 }, tax: { $sum: '$taxAmount' } } }]),
-    Order.aggregate([{ $match: filter }, { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } }, sales: { $sum: '$grandTotal' }, count: { $sum: 1 } } }, { $sort: { _id: 1 } }]),
+    Order.aggregate([{ $match: filter }, { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } }, sales: { $sum: '$grandTotal' }, count: { $sum: 1 } } }, { $sort: { _id: -1 } }, { $skip: (page - 1) * limit }, { $limit: limit }]),
   ]);
+  const groupedCount = await Order.aggregate([{ $match: filter }, { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } } } }, { $count: 'total' }]);
+  byDay.reverse();
   const t = totals[0] || { sales: 0, count: 0, tax: 0 };
-  res.json({ success: true, report: { totals: { sales: money(t.sales), orderCount: t.count, averageOrderValue: money(t.count ? t.sales / t.count : 0), tax: money(t.tax) }, byDay } });
+  res.json({ success: true, report: { totals: { sales: money(t.sales), orderCount: t.count, averageOrderValue: money(t.count ? t.sales / t.count : 0), tax: money(t.tax) }, byDay, page, limit, totalDays: groupedCount[0]?.total || 0 } });
 };
 
 exports.paymentModes = async (req, res) => {
@@ -91,14 +104,49 @@ exports.inventory = async (req, res) => {
   res.json({ success: true, report: { stockValue: money(materials.reduce((s,m) => s + m.currentStock * m.costPerUnit, 0)), lowStock: materials.filter((m) => m.currentStock <= m.minStock).length, entries } });
 };
 
+exports.auditLogs = async (req, res) => {
+  const filter = { restaurantId: rid(req) };
+  if (req.query.role) filter.actorRole = req.query.role;
+  if (req.query.method) filter.method = req.query.method;
+  if (req.query.from || req.query.to) {
+    filter.createdAt = {};
+    if (req.query.from) filter.createdAt.$gte = new Date(req.query.from);
+    if (req.query.to) {
+      const to = new Date(req.query.to);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(req.query.to)) to.setHours(23, 59, 59, 999);
+      filter.createdAt.$lte = to;
+    }
+    if (Object.values(filter.createdAt).some((date) => Number.isNaN(date.getTime()))) return res.status(400).json({ success: false, message: 'Date filter is invalid.' });
+  }
+  if (req.query.search) {
+    const safe = String(req.query.search).trim().slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    filter.$or = [
+      { actorName: { $regex: safe, $options: 'i' } },
+      { resource: { $regex: safe, $options: 'i' } },
+      { method: { $regex: safe, $options: 'i' } },
+    ];
+  }
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+  const [entries, total] = await Promise.all([
+    AuditLog.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
+    AuditLog.countDocuments(filter),
+  ]);
+  return res.json({ success: true, entries, page, limit, total });
+};
+
 exports.dashboard = async (req, res) => {
   const today = new Date(); today.setHours(0,0,0,0);
-  const [sales, openOrders, lateOrders, todayBills, topItem] = await Promise.all([
+  const [sales, openOrders, lateOrders, todayBills, topItem, activeTables, pendingPayments, billRequests, kitchenActivity] = await Promise.all([
     Order.aggregate([{ $match: { restaurantId: rid(req), createdAt: { $gte: today }, status: { $ne: 'Cancelled' } } }, { $group: { _id: null, sales: { $sum: '$grandTotal' }, bills: { $sum: 1 } } }]),
     Order.countDocuments({ restaurantId: rid(req), status: { $nin: ['Billed', 'Cancelled', 'Completed'] } }),
     Order.countDocuments({ restaurantId: rid(req), status: { $in: ['Pending', 'Confirmed', 'Preparing'] }, createdAt: { $lt: new Date(Date.now() - 10 * 60000) } }),
     Order.countDocuments({ restaurantId: rid(req), createdAt: { $gte: today }, paymentStatus: { $ne: 'Unpaid' } }),
-    Order.aggregate([{ $match: { restaurantId: rid(req), status: { $ne: 'Cancelled' } } }, { $unwind: '$items' }, { $group: { _id: '$items.name', quantity: { $sum: '$items.quantity' } } }, { $sort: { quantity: -1 } }, { $limit: 1 }]),
+    Order.aggregate([{ $match: { restaurantId: rid(req), createdAt: { $gte: today }, status: { $ne: 'Cancelled' } } }, { $unwind: '$items' }, { $group: { _id: '$items.name', quantity: { $sum: '$items.quantity' } } }, { $sort: { quantity: -1 } }, { $limit: 1 }]),
+    Table.countDocuments({ restaurantId: rid(req), status: 'occupied' }),
+    Order.countDocuments({ restaurantId: rid(req), paymentStatus: { $in: ['Unpaid', 'Partial'] }, status: { $nin: ['Cancelled', 'Completed'] } }),
+    Order.countDocuments({ restaurantId: rid(req), billRequestedAt: { $ne: null }, paymentStatus: { $in: ['Unpaid', 'Partial'] } }),
+    KitchenTicket.countDocuments({ restaurantId: rid(req), status: { $in: ['Pending', 'Preparing', 'Ready'] } }),
   ]);
   const weekStart = new Date(); weekStart.setDate(weekStart.getDate() - 6); weekStart.setHours(0,0,0,0);
   const weekly = await Order.aggregate([{ $match: { restaurantId: rid(req), createdAt: { $gte: weekStart }, status: { $ne: 'Cancelled' } } }, { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } }, sales: { $sum: '$grandTotal' } } }, { $sort: { _id: 1 } }]);
@@ -107,5 +155,6 @@ exports.dashboard = async (req, res) => {
     todaySales: money(sales[0]?.sales || 0), todayBills, openOrders, lateOrders,
     profit: money((sales[0]?.sales || 0) - (expenses[0]?.amount || 0)),
     topItem: topItem[0]?._id || '', weeklySales: weekly,
+    activeTables, pendingPayments, billRequests, kitchenActivity,
   } });
 };

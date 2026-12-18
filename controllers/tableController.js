@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Table = require('../models/Table');
 const Order = require('../models/Order');
+const { publishRestaurantEvent } = require('../utils/realtime');
 
 // ADD TABLE
 exports.addTable = async (req, res) => {
@@ -259,6 +260,8 @@ exports.updateTableStatus = async (req, res) => {
         message: 'Table not found'
       });
     }
+
+    publishRestaurantEvent(req.user.restaurant, 'table:changed', { tableId: String(table._id), status: table.status });
 
     return res.status(200).json({
       success: true,

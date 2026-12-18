@@ -27,6 +27,7 @@ app.use('/api/expenses', require('./routes/expensesRoutes'));
 app.use('/api/ledger', require('./routes/ledgerRoutes'));
 app.use('/api/reports', require('./routes/reportsRoutes'));
 app.use('/api/dashboard', require('./routes/dashboardRoutes'));
+app.use('/api/events', require('./routes/eventRoutes'));
 
 
 // Test Route

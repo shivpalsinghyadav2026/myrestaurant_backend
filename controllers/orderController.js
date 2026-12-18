@@ -10,8 +10,9 @@ const User = require('../models/User');
 const CreditCustomer = require('../models/CreditCustomer');
 const LedgerEntry = require('../models/LedgerEntry');
 const withMongoTransaction = require('../utils/withMongoTransaction');
+const { publishRestaurantEvent } = require('../utils/realtime');
 
-const ORDER_STATUSES = ['Pending', 'Confirmed', 'Preparing', 'Ready', 'Served', 'Completed', 'Cancelled'];
+const ORDER_STATUSES = ['Pending', 'Confirmed', 'Preparing', 'Ready', 'Picked Up', 'Served', 'Completed', 'Cancelled'];
 const PAYMENT_STATUSES = ['Unpaid', 'Partial', 'Paid', 'Refunded'];
 const PAYMENT_METHODS = ['Cash', 'UPI', 'Card', 'Other'];
 const roundMoney = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
@@ -343,6 +344,7 @@ exports.createOrder = async (req, res) => {
       return createdOrder;
     });
 
+    publishRestaurantEvent(req.user.restaurant, 'order:changed', { orderId: String(order._id) });
     return res.status(201).json({ success: true, order });
   } catch (error) {
     return sendError(res, error, 'Unable to create order.');
@@ -357,10 +359,15 @@ exports.listOrders = async (req, res) => {
     if (status) {
       if (!ORDER_STATUSES.includes(status)) throw makeError(400, 'Order status filter is invalid.', 'INVALID_STATUS');
       filter.status = status;
+    } else if (req.query.active && !from && !to && !search) {
+      filter.status = String(req.query.active).toLowerCase() === 'payments'
+        ? { $nin: ['Cancelled', 'Completed'] }
+        : { $in: ['Pending', 'Confirmed', 'Preparing', 'Ready', 'Picked Up', 'Served'] };
     }
     if (paymentStatus) {
-      if (!PAYMENT_STATUSES.includes(paymentStatus)) throw makeError(400, 'Payment status filter is invalid.', 'INVALID_PAYMENT_STATUS');
-      filter.paymentStatus = paymentStatus;
+      const paymentStatuses = String(paymentStatus).split(',').map((value) => value.trim()).filter(Boolean);
+      if (paymentStatuses.some((value) => !PAYMENT_STATUSES.includes(value))) throw makeError(400, 'Payment status filter is invalid.', 'INVALID_PAYMENT_STATUS');
+      filter.paymentStatus = paymentStatuses.length === 1 ? paymentStatuses[0] : { $in: paymentStatuses };
     }
     if (orderType) {
       if (!['dine-in', 'takeaway'].includes(orderType)) throw makeError(400, 'Order type filter is invalid.', 'INVALID_ORDER_TYPE');
@@ -389,7 +396,7 @@ exports.listOrders = async (req, res) => {
     }
 
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 25));
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
     const [orders, total] = await Promise.all([
       Order.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
       Order.countDocuments(filter),
@@ -444,6 +451,7 @@ exports.updateOrder = async (req, res) => {
       await current.save({ session });
       return current;
     });
+    publishRestaurantEvent(req.user.restaurant, 'order:changed', { orderId: String(order._id) });
     return res.json({ success: true, order });
   } catch (error) {
     return sendError(res, error, 'Unable to update order.');
@@ -483,6 +491,7 @@ exports.confirmOrder = async (req, res) => {
       return { order, ticket, replayed: false };
     });
 
+    if (!result.replayed) publishRestaurantEvent(req.user.restaurant, 'order:changed', { orderId: String(result.order._id), ticketId: String(result.ticket._id), status: result.order.status });
     return res.status(result.replayed ? 200 : 201).json({ success: true, ...result });
   } catch (error) {
     return sendError(res, error, 'Unable to confirm order or create KOT.');
@@ -517,6 +526,7 @@ exports.updateOrderStatus = async (req, res) => {
           throw makeError(409, 'Served or closed orders cannot be cancelled.', 'ORDER_NOT_CANCELLABLE');
         }
         order.cancelReason = reason.trim();
+        order.items.forEach((item) => { if (!['Served', 'Cancelled'].includes(item.status)) item.status = 'Cancelled'; });
         appendOrderStatus(order, 'Cancelled', req.user, order.cancelReason);
         const tickets = await KitchenTicket.find(
           { restaurantId: req.user.restaurant, orderId: order._id, status: { $in: ['Pending', 'Preparing', 'Ready'] } },
@@ -524,6 +534,7 @@ exports.updateOrderStatus = async (req, res) => {
         for (const ticket of tickets) {
           const previousTicketStatus = ticket.status;
           ticket.status = 'Cancelled';
+          ticket.items.forEach((item) => { if (item.status !== 'Served') item.status = 'Cancelled'; });
           ticket.statusHistory.push({
             from: previousTicketStatus,
             to: 'Cancelled',
@@ -541,6 +552,9 @@ exports.updateOrderStatus = async (req, res) => {
         if (!['owner', 'manager', 'waiter'].includes(role) || order.status !== 'Ready') {
           throw makeError(403, 'Only a waiter, manager or owner can mark a ready order served.', 'STATUS_NOT_ALLOWED');
         }
+        if (order.items.some((item) => !['Ready', 'Served', 'Cancelled'].includes(item.status || 'Ready'))) {
+          throw makeError(409, 'Every active item must be ready before the order can be served.', 'ITEMS_NOT_READY');
+        }
       } else if (status === 'Completed') {
         if (!['owner', 'manager', 'cashier'].includes(role)) {
           throw makeError(403, 'Only a cashier, manager or owner can complete an order.', 'STATUS_NOT_ALLOWED');
@@ -553,14 +567,91 @@ exports.updateOrderStatus = async (req, res) => {
       }
 
       appendOrderStatus(order, status, req.user, reason);
+      if (status === 'Served') {
+        order.items.forEach((item) => { if (item.status !== 'Cancelled') item.status = 'Served'; });
+        const readyTickets = await KitchenTicket.find({
+          restaurantId: req.user.restaurant,
+          orderId: order._id,
+          status: 'Ready',
+        }).session(session);
+        for (const ticket of readyTickets) {
+          ticket.status = 'Served';
+          ticket.statusHistory.push({ from: 'Ready', to: 'Served', by: req.user._id, note: reason });
+          await ticket.save({ session });
+        }
+      }
       await order.save({ session });
       if (status === 'Completed') await releaseTableWhenNoOpenOrders(order, session);
       return order;
     });
+    publishRestaurantEvent(req.user.restaurant, 'order:changed', { orderId: String(result._id), status: result.status });
     return res.json({ success: true, order: result });
   } catch (error) {
     return sendError(res, error, 'Unable to update order status.');
   }
+};
+
+exports.updateOrderItemStatus = async (req, res) => {
+  const { status, note = '' } = req.body || {};
+  const itemStatuses = ['Pending', 'Preparing', 'Ready', 'Picked Up', 'Served', 'Cancelled'];
+  if (!itemStatuses.includes(status)) return res.status(400).json({ success: false, code: 'INVALID_STATUS', message: 'Item status is invalid.' });
+  if (typeof note !== 'string' || note.length > 500) return res.status(400).json({ success: false, code: 'INVALID_NOTE', message: 'Status note must be text up to 500 characters.' });
+  try {
+    const order = await withMongoTransaction(async (session) => {
+      const current = await getOrder(req.params.id, req.user.restaurant, session);
+      if (!current) throw makeError(404, 'Order not found.', 'ORDER_NOT_FOUND');
+      const item = current.items.find((entry) => idOf(entry) === req.params.itemId);
+      if (!item) throw makeError(404, 'Order item not found.', 'ORDER_ITEM_NOT_FOUND');
+      const role = req.user.role;
+      if (['Preparing', 'Ready'].includes(status) && !['kitchen', 'owner', 'manager'].includes(role)) throw makeError(403, 'Kitchen staff or management can update preparation status.', 'ITEM_STATUS_NOT_ALLOWED');
+      if (['Picked Up', 'Served'].includes(status) && !['waiter', 'owner', 'manager'].includes(role)) throw makeError(403, 'Waiters or management can update service status.', 'ITEM_STATUS_NOT_ALLOWED');
+      const previous = (item.status === 'Pending' && ['Preparing', 'Ready', 'Picked Up', 'Served'].includes(current.status))
+        ? current.status : (item.status || (current.status === 'Ready' ? 'Ready' : 'Pending'));
+      const allowed = { Pending: ['Preparing', 'Cancelled'], Preparing: ['Ready', 'Cancelled'], Ready: ['Picked Up', 'Served'], 'Picked Up': ['Served'], Served: [], Cancelled: [] };
+      if (!allowed[previous]?.includes(status)) throw makeError(409, 'This item status transition is not allowed.', 'INVALID_ITEM_TRANSITION');
+      const ticket = await KitchenTicket.findOne({ restaurantId: req.user.restaurant, orderId: current._id, status: { $in: ['Pending', 'Preparing', 'Ready'] } }).session(session);
+      if (ticket) {
+        const ticketItem = ticket.items.find((entry) => idOf(entry.menuItemId) === idOf(item.menuItemId));
+        if (ticketItem) ticketItem.status = status;
+        const states = ticket.items.map((entry) => entry.status || ticket.status);
+        ticket.status = states.every((state) => ['Served', 'Cancelled'].includes(state)) ? 'Served'
+          : states.every((state) => ['Ready', 'Picked Up', 'Served', 'Cancelled'].includes(state)) ? 'Ready'
+            : states.some((state) => ['Preparing', 'Ready', 'Picked Up', 'Served'].includes(state)) ? 'Preparing' : 'Pending';
+        await ticket.save({ session });
+      }
+      item.status = status;
+      const states = current.items.map((entry) => entry.status || 'Pending').filter((state) => state !== 'Cancelled');
+      const next = states.length && states.every((state) => state === 'Served') ? 'Served'
+        : states.some((state) => state === 'Preparing') ? 'Preparing'
+          : states.some((state) => state === 'Pending') ? (current.status === 'Pending' ? 'Pending' : 'Confirmed')
+            : states.some((state) => state === 'Ready') ? 'Ready'
+              : states.some((state) => state === 'Picked Up') ? 'Picked Up' : current.status;
+      if (next !== current.status) {
+        current.statusHistory.push({ from: current.status, to: next, by: req.user._id, note });
+        current.status = next;
+      }
+      await current.save({ session });
+      return current;
+    });
+    publishRestaurantEvent(req.user.restaurant, 'order:changed', { orderId: String(order._id), status: order.status });
+    return res.json({ success: true, order });
+  } catch (error) { return sendError(res, error, 'Unable to update order item status.'); }
+};
+
+exports.requestBill = async (req, res) => {
+  try {
+    const order = await getOrder(req.params.id, req.user.restaurant);
+    if (!order) return res.status(404).json({ success: false, code: 'ORDER_NOT_FOUND', message: 'Order not found.' });
+    if (['Cancelled', 'Completed'].includes(order.status) || order.paymentStatus === 'Paid') {
+      return res.status(409).json({ success: false, code: 'BILL_NOT_REQUESTABLE', message: 'This order cannot receive a bill request.' });
+    }
+    if (!order.billRequestedAt) {
+      order.billRequestedAt = new Date();
+      await order.save();
+      publishRestaurantEvent(req.user.restaurant, 'order:changed', { orderId: String(order._id), billRequested: true });
+    }
+    return res.json({ success: true, order });
+  } catch (error) { return sendError(res, error, 'Unable to request bill.'); }
 };
 
 const sameTransaction = (existing, orderId, kind, amount, method, reference, reason) => (
@@ -666,6 +757,7 @@ const applyTransaction = async ({ req, kind }) => {
 exports.recordPayment = async (req, res) => {
   try {
     const result = await applyTransaction({ req, kind: 'Payment' });
+    if (!result.replayed) publishRestaurantEvent(req.user.restaurant, 'order:changed', { orderId: String(result.order._id), paymentStatus: result.order.paymentStatus });
     return res.status(result.replayed ? 200 : 201).json({ success: true, ...result });
   } catch (error) {
     if (error.code === 11000) {
@@ -697,6 +789,7 @@ exports.recordPayment = async (req, res) => {
 exports.recordRefund = async (req, res) => {
   try {
     const result = await applyTransaction({ req, kind: 'Refund' });
+    if (!result.replayed) publishRestaurantEvent(req.user.restaurant, 'order:changed', { orderId: String(result.order._id), paymentStatus: result.order.paymentStatus });
     return res.status(result.replayed ? 200 : 201).json({ success: true, ...result });
   } catch (error) {
     if (error.code === 11000) {
@@ -725,15 +818,58 @@ exports.recordRefund = async (req, res) => {
   }
 };
 
+exports.listTransactions = async (req, res) => {
+  try {
+    const filter = { restaurantId: req.user.restaurant };
+    if (req.query.kind) {
+      if (!['Payment', 'Refund'].includes(req.query.kind)) throw makeError(400, 'Transaction type filter is invalid.', 'INVALID_TRANSACTION_TYPE');
+      filter.kind = req.query.kind;
+    }
+    const fromDate = parseDateFilter(req.query.from);
+    const toDate = parseDateFilter(req.query.to, true);
+    if (fromDate || toDate) {
+      filter.createdAt = {};
+      if (fromDate) filter.createdAt.$gte = fromDate;
+      if (toDate) filter.createdAt.$lte = toDate;
+      if (fromDate && toDate && fromDate > toDate) throw makeError(400, 'from must be earlier than to.', 'INVALID_DATE_RANGE');
+    }
+    if (req.query.search) {
+      const safeSearch = String(req.query.search).trim().slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const matchedOrders = await Order.find({ restaurantId: req.user.restaurant, $or: [
+        { orderNumber: { $regex: safeSearch, $options: 'i' } },
+        { customerName: { $regex: safeSearch, $options: 'i' } },
+        { tableNumber: { $regex: safeSearch, $options: 'i' } },
+      ] }).select('_id');
+      filter.$or = [
+        { reference: { $regex: safeSearch, $options: 'i' } },
+        { orderId: { $in: matchedOrders.map((order) => order._id) } },
+      ];
+    }
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
+    const [transactions, total] = await Promise.all([
+      OrderTransaction.find(filter).populate('orderId', 'orderNumber tableNumber customerName').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
+      OrderTransaction.countDocuments(filter),
+    ]);
+    return res.json({ success: true, transactions, page, limit, total });
+  } catch (error) { return sendError(res, error, 'Unable to load transactions.'); }
+};
+
 exports.getOrderHistory = async (req, res) => {
   try {
     const order = await getOrder(req.params.id, req.user.restaurant);
     if (!order) return res.status(404).json({ success: false, code: 'ORDER_NOT_FOUND', message: 'Order not found.' });
-    const transactions = await OrderTransaction.find({
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
+    const transactionFilter = {
       restaurantId: req.user.restaurant,
       orderId: order._id,
-    }).sort({ createdAt: 1 });
-    return res.json({ success: true, orderId: order._id, statusHistory: order.statusHistory, transactions });
+    };
+    const [transactions, total] = await Promise.all([
+      OrderTransaction.find(transactionFilter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
+      OrderTransaction.countDocuments(transactionFilter),
+    ]);
+    return res.json({ success: true, orderId: order._id, statusHistory: order.statusHistory, transactions, page, limit, total });
   } catch (error) {
     return sendError(res, error);
   }

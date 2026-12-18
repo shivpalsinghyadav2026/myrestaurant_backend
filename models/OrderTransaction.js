@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 
-module.exports = mongoose.model('OrderTransaction', new mongoose.Schema({
+const orderTransactionSchema = new mongoose.Schema({
   restaurantId: { type: mongoose.Schema.Types.ObjectId, ref: 'Restaurant', required: true, index: true },
   orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', required: true, index: true },
   requestId: { type: String, required: true, trim: true, minlength: 8, maxlength: 128 },
@@ -10,4 +10,9 @@ module.exports = mongoose.model('OrderTransaction', new mongoose.Schema({
   reference: { type: String, default: '', trim: true, maxlength: 200 },
   reason: { type: String, default: '', trim: true, maxlength: 500 },
   performedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-}, { timestamps: true }).index({ restaurantId: 1, requestId: 1 }, { unique: true }));
+}, { timestamps: true })
+  .index({ restaurantId: 1, requestId: 1 }, { unique: true })
+  .index({ restaurantId: 1, createdAt: -1 })
+  .index({ restaurantId: 1, kind: 1, createdAt: -1 });
+
+module.exports = mongoose.model('OrderTransaction', orderTransactionSchema);

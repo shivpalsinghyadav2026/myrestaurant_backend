@@ -8,6 +8,7 @@ const orderItemSchema = new mongoose.Schema({
   unitPrice: { type: Number, required: true, min: 0 },
   lineSubtotal: { type: Number, required: true, min: 0 },
   note: { type: String, default: '', trim: true, maxlength: 500 },
+  status: { type: String, enum: ['Pending', 'Preparing', 'Ready', 'Picked Up', 'Served', 'Cancelled'], default: 'Pending', index: true },
 });
 
 const statusHistorySchema = new mongoose.Schema({
@@ -37,7 +38,7 @@ const orderSchema = new mongoose.Schema({
   grandTotal: { type: Number, required: true, min: 0 },
   status: {
     type: String,
-    enum: ['Pending', 'Confirmed', 'Preparing', 'Ready', 'Served', 'Completed', 'Cancelled'],
+    enum: ['Pending', 'Confirmed', 'Preparing', 'Ready', 'Picked Up', 'Served', 'Completed', 'Cancelled'],
     default: 'Pending',
     index: true,
   },
@@ -51,6 +52,7 @@ const orderSchema = new mongoose.Schema({
   amountRefunded: { type: Number, default: 0, min: 0 },
   creditCustomerId: { type: mongoose.Schema.Types.ObjectId, ref: 'CreditCustomer', default: null },
   creditSaleRecorded: { type: Boolean, default: false },
+  billRequestedAt: { type: Date, default: null },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   confirmedAt: Date,
   cancelReason: { type: String, default: '', maxlength: 500 },
@@ -62,5 +64,6 @@ orderSchema.index({ restaurantId: 1, createdAt: -1 });
 orderSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
 orderSchema.index({ restaurantId: 1, paymentStatus: 1, createdAt: -1 });
 orderSchema.index({ restaurantId: 1, tableId: 1, status: 1 });
+orderSchema.index({ restaurantId: 1, 'items.status': 1, createdAt: -1 });
 
 module.exports = mongoose.model('Order', orderSchema);
