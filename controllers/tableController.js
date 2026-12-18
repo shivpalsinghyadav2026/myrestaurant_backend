@@ -226,40 +226,41 @@ exports.updateTable = async (req, res) => {
 // UPDATE TABLE STATUS
 exports.updateTableStatus = async (req, res) => {
   try {
-    const allowedStatuses = [
-      'available',
-      'occupied',
-      'reserved',
-      'cleaning'
-    ];
+    const allowedStatuses = ['available', 'reserved', 'cleaning'];
 
     const { status } = req.body;
 
     if (!allowedStatuses.includes(status)) {
       return res.status(400).json({
         success: false,
-        message: 'Invalid table status'
+        message: 'Invalid table status. Busy tables are controlled by active orders.'
       });
     }
 
-    const table = await Table.findOneAndUpdate(
-      {
-        _id: req.params.id,
-        restaurantId: req.user.restaurant
-      },
-      { status },
-      {
-        new: true,
-        runValidators: true
-      }
-    );
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'Invalid table ID' });
+    }
 
-    if (!table) {
-      return res.status(404).json({
+    const tableFilter = { _id: req.params.id, restaurantId: req.user.restaurant };
+    const existingTable = await Table.findOne(tableFilter);
+    if (!existingTable) {
+      return res.status(404).json({ success: false, message: 'Table not found' });
+    }
+
+    const activeOrder = await Order.exists({
+      restaurantId: req.user.restaurant,
+      tableId: existingTable._id,
+      status: { $nin: ['Completed', 'Cancelled'] }
+    });
+    if (activeOrder) {
+      return res.status(409).json({
         success: false,
-        message: 'Table not found'
+        code: 'TABLE_HAS_ACTIVE_ORDER',
+        message: 'This table has an active order. Complete or cancel it before changing the table status.'
       });
     }
+
+    const table = await Table.findOneAndUpdate(tableFilter, { status }, { new: true, runValidators: true });
 
     publishRestaurantEvent(req.user.restaurant, 'table:changed', { tableId: String(table._id), status: table.status });
 
