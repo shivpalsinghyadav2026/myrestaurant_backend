@@ -8,6 +8,7 @@ const schema = new mongoose.Schema({
   orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null },
   billId: { type: String, default: '' },
   paymentMode: { type: String, enum: ['cash', 'UPI', 'card', 'bank', ''], default: '' },
+  requestKey: { type: String, trim: true, default: '', maxlength: 128 },
   note: { type: String, trim: true, default: '' },
   createdBy: { type: mongoose.Schema.Types.ObjectId, required: true },
   createdByRole: { type: String, required: true },
@@ -17,4 +18,5 @@ schema.index(
   { restaurantId: 1, billId: 1 },
   { unique: true, partialFilterExpression: { billId: { $type: 'string', $ne: '' } } }
 );
+schema.index({ restaurantId: 1, requestKey: 1 });
 module.exports = mongoose.model('LedgerEntry', schema);

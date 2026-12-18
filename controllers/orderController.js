@@ -698,6 +698,9 @@ const applyTransaction = async ({ req, kind }) => {
     if (kind === 'Payment' && order.status === 'Cancelled') {
       throw makeError(409, 'Cancelled orders cannot accept payments.', 'ORDER_CANCELLED');
     }
+    if (kind === 'Payment' && order.creditSaleRecorded) {
+      throw makeError(409, 'This balance is assigned to the customer ledger. Receive payment from the Ledger module.', 'CREDIT_DUE_IN_LEDGER');
+    }
 
     if (kind === 'Payment') {
       if (order.paymentStatus === 'Refunded') throw makeError(409, 'A fully refunded order cannot accept new payments.', 'ORDER_REFUNDED');

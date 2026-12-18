@@ -10,6 +10,12 @@ const KitchenTicket = require('../models/KitchenTicket');
 const AuditLog = require('../models/AuditLog');
 
 const rid = (req) => req.user.restaurant;
+const nepalDateKey = (date = new Date()) => {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kathmandu', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+};
+const nepalDayStart = (date = new Date()) => new Date(`${nepalDateKey(date)}T00:00:00+05:45`);
 const range = (req) => {
   const now = new Date();
   let from;
@@ -136,25 +142,51 @@ exports.auditLogs = async (req, res) => {
 };
 
 exports.dashboard = async (req, res) => {
-  const today = new Date(); today.setHours(0,0,0,0);
-  const [sales, openOrders, lateOrders, todayBills, topItem, activeTables, pendingPayments, billRequests, kitchenActivity] = await Promise.all([
-    Order.aggregate([{ $match: { restaurantId: rid(req), createdAt: { $gte: today }, status: { $ne: 'Cancelled' } } }, { $group: { _id: null, sales: { $sum: '$grandTotal' }, bills: { $sum: 1 } } }]),
+  const today = nepalDayStart();
+  const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
+  const [sales, openOrders, lateOrders, todayBills, topItem, activeTables, pendingPayments, billRequests, kitchenActivity, todayExpenses, waiterServed] = await Promise.all([
+    Order.aggregate([{ $match: { restaurantId: rid(req), createdAt: { $gte: today, $lt: tomorrow }, status: { $ne: 'Cancelled' } } }, { $group: { _id: null, sales: { $sum: '$grandTotal' }, bills: { $sum: 1 } } }]),
     Order.countDocuments({ restaurantId: rid(req), status: { $nin: ['Billed', 'Cancelled', 'Completed'] } }),
     Order.countDocuments({ restaurantId: rid(req), status: { $in: ['Pending', 'Confirmed', 'Preparing'] }, createdAt: { $lt: new Date(Date.now() - 10 * 60000) } }),
-    Order.countDocuments({ restaurantId: rid(req), createdAt: { $gte: today }, paymentStatus: { $ne: 'Unpaid' } }),
-    Order.aggregate([{ $match: { restaurantId: rid(req), createdAt: { $gte: today }, status: { $ne: 'Cancelled' } } }, { $unwind: '$items' }, { $group: { _id: '$items.name', quantity: { $sum: '$items.quantity' } } }, { $sort: { quantity: -1 } }, { $limit: 1 }]),
+    Order.countDocuments({ restaurantId: rid(req), createdAt: { $gte: today, $lt: tomorrow }, paymentStatus: { $ne: 'Unpaid' } }),
+    Order.aggregate([{ $match: { restaurantId: rid(req), createdAt: { $gte: today, $lt: tomorrow }, status: { $ne: 'Cancelled' } } }, { $unwind: '$items' }, { $group: { _id: '$items.name', quantity: { $sum: '$items.quantity' } } }, { $sort: { quantity: -1 } }, { $limit: 1 }]),
     Table.countDocuments({ restaurantId: rid(req), status: 'occupied' }),
     Order.countDocuments({ restaurantId: rid(req), paymentStatus: { $in: ['Unpaid', 'Partial'] }, status: { $nin: ['Cancelled', 'Completed'] } }),
     Order.countDocuments({ restaurantId: rid(req), billRequestedAt: { $ne: null }, paymentStatus: { $in: ['Unpaid', 'Partial'] } }),
     KitchenTicket.countDocuments({ restaurantId: rid(req), status: { $in: ['Pending', 'Preparing', 'Ready'] } }),
+    Expense.aggregate([{ $match: { restaurantId: rid(req), status: 'Active', date: { $gte: today, $lt: tomorrow } } }, { $group: { _id: null, amount: { $sum: '$amount' } } }]),
+    req.user.role === 'waiter' ? Order.aggregate([
+      { $match: { restaurantId: rid(req), statusHistory: { $elemMatch: { to: 'Served', by: req.user._id, at: { $gte: today, $lt: tomorrow } } } } },
+      { $unwind: '$statusHistory' },
+      { $match: { 'statusHistory.to': 'Served', 'statusHistory.by': req.user._id, 'statusHistory.at': { $gte: today, $lt: tomorrow } } },
+      { $group: { _id: '$_id' } },
+      { $count: 'count' },
+    ]) : Promise.resolve([]),
   ]);
-  const weekStart = new Date(); weekStart.setDate(weekStart.getDate() - 6); weekStart.setHours(0,0,0,0);
-  const weekly = await Order.aggregate([{ $match: { restaurantId: rid(req), createdAt: { $gte: weekStart }, status: { $ne: 'Cancelled' } } }, { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } }, sales: { $sum: '$grandTotal' } } }, { $sort: { _id: 1 } }]);
-  const expenses = await Expense.aggregate([{ $match: { restaurantId: rid(req), status: 'Active', date: { $gte: today } } }, { $group: { _id: null, amount: { $sum: '$amount' } } }]);
-  res.json({ success: true, summary: {
+  const weekStart = new Date(today.getTime() - 6 * 24 * 60 * 60 * 1000);
+  const weekly = await Order.aggregate([{ $match: { restaurantId: rid(req), createdAt: { $gte: weekStart, $lt: tomorrow }, status: { $ne: 'Cancelled' } } }, { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: '+05:45' } }, sales: { $sum: '$grandTotal' } } }, { $sort: { _id: 1 } }]);
+  const summary = {
     todaySales: money(sales[0]?.sales || 0), todayBills, openOrders, lateOrders,
-    profit: money((sales[0]?.sales || 0) - (expenses[0]?.amount || 0)),
+    todayExpenses: money(todayExpenses[0]?.amount || 0),
     topItem: topItem[0]?._id || '', weeklySales: weekly,
     activeTables, pendingPayments, billRequests, kitchenActivity,
-  } });
+    ...(req.user.role === 'waiter' ? { waiterServedToday: waiterServed[0]?.count || 0 } : {}),
+  };
+  const canSeeFinancials = req.user.role === 'owner' || req.user.role === 'cashier'
+    || (req.user.role === 'manager' && (req.accountType !== 'staff' || (req.user.modulePermissions || []).includes('reports')));
+  if (!canSeeFinancials) {
+    delete summary.todaySales;
+    delete summary.todayBills;
+    delete summary.todayExpenses;
+    delete summary.topItem;
+    delete summary.weeklySales;
+  }
+  if (req.user.role === 'waiter' || req.user.role === 'kitchen') delete summary.pendingPayments;
+  if (req.user.role === 'kitchen') {
+    delete summary.activeTables;
+    delete summary.billRequests;
+    delete summary.openOrders;
+    delete summary.lateOrders;
+  }
+  res.json({ success: true, summary });
 };

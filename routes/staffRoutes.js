@@ -2,7 +2,11 @@ const router = require('express').Router();
 const staff = require('../controllers/staffController');
 const { authenticateRestaurantUser, protectOwner } = require('../middleware/userAuth');
 
-router.use(authenticateRestaurantUser, protectOwner);
+router.use(authenticateRestaurantUser);
+router.get('/directory', staff.directory);
+router.get('/attendance', protectOwner, staff.attendance);
+router.put('/attendance', protectOwner, staff.markAttendance);
+router.use(protectOwner);
 router.post('/', staff.create);
 router.get('/', staff.list);
 router.get('/:id', staff.one);

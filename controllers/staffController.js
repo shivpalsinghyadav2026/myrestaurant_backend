@@ -1,13 +1,17 @@
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const Staff = require('../models/Staff');
+const StaffAttendance = require('../models/StaffAttendance');
 const asyncHandler = require('../middleware/asyncHandler');
 
 const normalizePhone = (value) => {
   let digits = String(value || '').replace(/\D/g, '');
-  if (digits.startsWith('91') && digits.length === 12) digits = digits.slice(2);
+  if (digits.startsWith('977') && digits.length === 13) digits = digits.slice(3);
   return digits;
 };
+
+const validNepalMobile = (phone) => /^(?:96[12]|97[02456]|98[0124568])\d{7}$/.test(phone);
+const validName = (name) => /^[\p{L}\p{M}][\p{L}\p{M}\s.'’\-]*$/u.test(String(name || '').trim());
 
 const publicStaff = (staff) => ({
   id: staff._id,
@@ -56,13 +60,68 @@ const uniquePassword = async () => {
 
 const validatePhone = (phone) => {
   const normalized = normalizePhone(phone);
-  if (!/^\d{10}$/.test(normalized)) return null;
+  if (!validNepalMobile(normalized)) return null;
   return normalized;
 };
 
+const currentNepalDate = () => {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kathmandu', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+};
+const validDateKey = (value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day;
+};
+
+exports.directory = asyncHandler(async (req, res) => {
+  if (req.user.role !== 'owner' && !(req.user.role === 'manager' && (req.user.modulePermissions || []).includes('staff'))) {
+    return res.status(403).json({ success: false, message: 'Staff directory access is not assigned to this account.' });
+  }
+  const staff = await Staff.find({ restaurantId: req.user.restaurant, status: 'Active' })
+    .select('fullName employeeId phone email shift role status')
+    .sort({ fullName: 1 });
+  res.json({ success: true, staff: staff.map((member) => ({ id: member._id, _id: member._id, fullName: member.fullName, employeeId: member.employeeId, phone: member.phone, email: member.email, shift: member.shift, role: member.role, status: member.status })) });
+});
+
+exports.attendance = asyncHandler(async (req, res) => {
+  const dateKey = req.query.date || currentNepalDate();
+  if (!validDateKey(dateKey)) {
+    return res.status(400).json({ success: false, message: 'Attendance date must use YYYY-MM-DD.' });
+  }
+  const [staff, records] = await Promise.all([
+    Staff.find({ restaurantId: req.user.restaurant, status: 'Active' }).select('fullName employeeId role shift status').sort({ fullName: 1 }),
+    StaffAttendance.find({ restaurantId: req.user.restaurant, dateKey }),
+  ]);
+  const byStaff = new Map(records.map((record) => [String(record.staffId), record]));
+  res.json({ success: true, date: dateKey, attendance: staff.map((member) => {
+    const record = byStaff.get(String(member._id));
+    return { staffId: member._id, fullName: member.fullName, employeeId: member.employeeId, role: member.role, shift: member.shift, status: record?.status || '', markedAt: record?.updatedAt || null };
+  }) });
+});
+
+exports.markAttendance = asyncHandler(async (req, res) => {
+  const { staffId, date, status } = req.body || {};
+  const dateKey = date || currentNepalDate();
+  if (!mongoose.isValidObjectId(staffId)) return res.status(400).json({ success: false, message: 'Select a valid staff member.' });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || dateKey !== currentNepalDate()) return res.status(400).json({ success: false, message: 'Attendance can only be marked for today in Nepal time.' });
+  if (!['Present', 'Absent', 'On leave'].includes(status)) return res.status(400).json({ success: false, message: 'Select Present, Absent or On leave.' });
+  const staff = await Staff.findOne({ _id: staffId, restaurantId: req.user.restaurant, status: 'Active' });
+  if (!staff) return res.status(404).json({ success: false, message: 'Active staff member not found.' });
+  const record = await StaffAttendance.findOneAndUpdate(
+    { restaurantId: req.user.restaurant, staffId, dateKey },
+    { $set: { status, markedBy: req.user._id } },
+    { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+  );
+  res.json({ success: true, attendance: record });
+});
+
 exports.create = asyncHandler(async (req, res) => {
   const phone = validatePhone(req.body.phone);
-  if (!phone) return res.status(400).json({ success: false, message: 'Phone number must be 10 digits.' });
+  if (!phone) return res.status(400).json({ success: false, message: 'Enter a valid 10-digit Nepal mobile number.' });
+  if (!validName(req.body.fullName)) return res.status(400).json({ success: false, message: 'Enter a valid name using letters only.' });
   const required = ['fullName', 'employeeId', 'email', 'homeAddress', 'joiningDate', 'monthlySalary', 'shift', 'role'];
   if (required.some((key) => req.body[key] === undefined || req.body[key] === '')) {
     return res.status(400).json({ success: false, message: 'Please complete all required fields.' });
@@ -123,7 +182,7 @@ exports.update = asyncHandler(async (req, res) => {
   if (!staff) return res.status(404).json({ success: false, message: 'Staff member not found.' });
   if (req.body.phone !== undefined) {
     const phone = validatePhone(req.body.phone);
-    if (!phone) return res.status(400).json({ success: false, message: 'Phone number must be 10 digits.' });
+    if (!phone) return res.status(400).json({ success: false, message: 'Enter a valid 10-digit Nepal mobile number.' });
     staff.phone = phone;
     staff.loginId = phone;
   }
@@ -133,6 +192,9 @@ exports.update = asyncHandler(async (req, res) => {
     monthlySalary: req.body.monthlySalary, shift: req.body.shift, status: req.body.status,
     attendance: req.body.attendance, role: req.body.role,
   };
+  if (fields.fullName !== undefined && !validName(fields.fullName)) {
+    return res.status(400).json({ success: false, message: 'Enter a valid name using letters only.' });
+  }
   Object.entries(fields).forEach(([key, value]) => { if (value !== undefined) staff[key] = value; });
   try { await staff.save(); } catch (error) {
     if (error.code === 11000) return res.status(409).json({ success: false, message: 'This mobile number or employee ID is already registered.' });

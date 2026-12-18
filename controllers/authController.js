@@ -19,7 +19,7 @@ exports.login = async (req, res) => {
   try {
     const { username, loginId, password } = req.body || {};
     let identifier = String(loginId || username || '').replace(/\D/g, '');
-    if (identifier.startsWith('91') && identifier.length === 12) identifier = identifier.slice(2);
+    if (identifier.startsWith('977') && identifier.length === 13) identifier = identifier.slice(3);
     if (!identifier || !password) return res.status(400).json({ message: 'Invalid ID or password' });
 
     let staff = null;
