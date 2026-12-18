@@ -46,10 +46,18 @@ const sendError = (res, error, fallback = 'Unable to process KOT request.') => {
 exports.listTickets = async (req, res) => {
   try {
     const filter = { restaurantId: req.user.restaurant };
+    const isActiveQueue = (!req.query.status || ['Pending', 'Preparing', 'Ready'].includes(req.query.status)) && !req.query.from && !req.query.to;
     // The default queue is operational work only. Completed tickets remain
     // available through explicit status/date filters and are never deleted.
     if (!req.query.status && !req.query.from && !req.query.to) {
       filter.status = { $in: ['Pending', 'Preparing', 'Ready'] };
+    }
+    if (isActiveQueue) {
+      const closedOrderIds = await Order.find({
+        restaurantId: req.user.restaurant,
+        status: { $in: ['Served', 'Completed', 'Cancelled'] },
+      }).distinct('_id');
+      filter.orderId = { $nin: closedOrderIds };
     }
     if (req.query.status) {
       if (!KOT_STATUSES.includes(req.query.status)) throw makeError(400, 'KOT status filter is invalid.', 'INVALID_STATUS');

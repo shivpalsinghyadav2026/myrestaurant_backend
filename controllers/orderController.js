@@ -7,6 +7,7 @@ const OrderTransaction = require('../models/OrderTransaction');
 const Restaurant = require('../models/Restaurant');
 const Table = require('../models/Table');
 const User = require('../models/User');
+const Staff = require('../models/Staff');
 const CreditCustomer = require('../models/CreditCustomer');
 const LedgerEntry = require('../models/LedgerEntry');
 const withMongoTransaction = require('../utils/withMongoTransaction');
@@ -21,7 +22,7 @@ const makeError = (status, message, code) => Object.assign(new Error(message), {
 const idOf = (value) => String(value?._id || value);
 const discountAllowed = (user) => (
   user.role === 'owner' ||
-  (user.role === 'manager' && user.orderPermissions?.canApplyDiscount === true)
+  (user.role === 'manager' && (user.orderPermissions?.canApplyDiscount === true || user.canApplyDiscount === true))
 );
 
 const sendError = (res, error, fallback = 'Unable to process order request.') => {
@@ -235,18 +236,23 @@ exports.updateTaxSettings = async (req, res) => {
 
 exports.getDiscountManagers = async (req, res) => {
   try {
-    const managers = await User.find({
-      restaurant: req.user.restaurant,
-      role: 'manager',
-    }).select('_id name username orderPermissions');
-    return res.json({
-      success: true,
-      managers: managers.map((manager) => ({
-        id: manager._id,
-        name: manager.name,
-        username: manager.username,
+    const [userManagers, staffManagers] = await Promise.all([
+      User.find({ restaurant: req.user.restaurant, role: 'manager' }).select('_id name username orderPermissions'),
+      Staff.find({ restaurantId: req.user.restaurant, role: 'manager' }).select('_id fullName loginId phone canApplyDiscount'),
+    ]);
+    const managers = [
+      ...userManagers.map((manager) => ({
+        id: manager._id, accountType: 'user', name: manager.name, username: manager.username,
         canApplyDiscount: manager.orderPermissions?.canApplyDiscount === true,
       })),
+      ...staffManagers.map((manager) => ({
+        id: manager._id, accountType: 'staff', name: manager.fullName,
+        username: manager.loginId || manager.phone, canApplyDiscount: manager.canApplyDiscount === true,
+      })),
+    ];
+    return res.json({
+      success: true,
+      managers,
     });
   } catch (error) {
     return sendError(res, error);
@@ -262,19 +268,27 @@ exports.setManagerDiscountPermission = async (req, res) => {
   }
 
   try {
-    const manager = await User.findOneAndUpdate(
-      { _id: req.params.managerId, restaurant: req.user.restaurant, role: 'manager' },
-      { $set: { 'orderPermissions.canApplyDiscount': req.body.canApplyDiscount } },
-      { new: true, runValidators: true }
-    ).select('_id name username orderPermissions');
+    const accountType = req.body?.accountType === 'staff' ? 'staff' : 'user';
+    const manager = accountType === 'staff'
+      ? await Staff.findOneAndUpdate(
+        { _id: req.params.managerId, restaurantId: req.user.restaurant, role: 'manager' },
+        { $set: { canApplyDiscount: req.body.canApplyDiscount } },
+        { new: true, runValidators: true }
+      ).select('_id fullName loginId phone canApplyDiscount')
+      : await User.findOneAndUpdate(
+        { _id: req.params.managerId, restaurant: req.user.restaurant, role: 'manager' },
+        { $set: { 'orderPermissions.canApplyDiscount': req.body.canApplyDiscount } },
+        { new: true, runValidators: true }
+      ).select('_id name username orderPermissions');
     if (!manager) return res.status(404).json({ success: false, code: 'MANAGER_NOT_FOUND', message: 'Manager not found for this restaurant.' });
     return res.json({
       success: true,
       manager: {
         id: manager._id,
-        name: manager.name,
-        username: manager.username,
-        canApplyDiscount: manager.orderPermissions?.canApplyDiscount === true,
+        accountType,
+        name: manager.name || manager.fullName,
+        username: manager.username || manager.loginId || manager.phone,
+        canApplyDiscount: accountType === 'staff' ? manager.canApplyDiscount === true : manager.orderPermissions?.canApplyDiscount === true,
       },
     });
   } catch (error) {

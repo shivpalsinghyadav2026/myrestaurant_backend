@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const Staff = require('../models/Staff');
@@ -34,6 +35,7 @@ const publicStaff = (staff) => ({
   role: staff.role,
   mustChangePassword: staff.mustChangePassword === true,
   modulePermissions: Array.isArray(staff.modulePermissions) ? staff.modulePermissions : [],
+  canApplyDiscount: staff.canApplyDiscount === true,
 });
 
 const generatePassword = () => {
