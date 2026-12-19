@@ -119,6 +119,7 @@ exports.profile = asyncHandler(async (req, res) => {
       suspendedAt: restaurant.suspendedAt,
       status: restaurant.status,
       daysLeft: restaurant.daysLeft,
+      renewalRequest: restaurant.renewalRequest,
       createdAt: restaurant.createdAt,
       updatedAt: restaurant.updatedAt,
     },

@@ -18,6 +18,13 @@ const schema = new mongoose.Schema({
   expiryDate: Date,                                            // the only source of truth for how long it runs
   suspendReason: { type: String, default: '' },
   suspendedAt: Date,
+  renewalRequest: {
+    status: { type: String, enum: ['Pending', 'Reviewed'], default: null },
+    requestedAt: Date,
+    reviewedAt: Date,
+    reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'SuperAdmin' },
+    note: { type: String, default: '' },
+  },
 }, { timestamps: true, toJSON: { virtuals: true }, toObject: { virtuals: true } });
 
 schema.virtual('status').get(function () { return statusOf(this); });

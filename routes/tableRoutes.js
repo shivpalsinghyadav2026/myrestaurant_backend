@@ -5,9 +5,8 @@ const authorizeRoles = require('../middleware/authorizeRoles');
 const { authenticateRestaurantUser, protectUser } = require('../middleware/userAuth');
 const tableController = require('../controllers/tableController');
 
-const hasTablePermission = (req) => req.accountType === 'staff'
-  && Array.isArray(req.user.modulePermissions)
-  && req.user.modulePermissions.includes('tables');
+const hasTablePermission = (req) => req.accountType !== 'staff'
+  || (Array.isArray(req.user.modulePermissions) && req.user.modulePermissions.includes('tables'));
 
 const tableReaders = (req, res, next) => {
   if (['owner', 'waiter', 'cashier'].includes(req.user.role)) return next();

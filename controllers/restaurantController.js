@@ -211,8 +211,13 @@ const renewRestaurant = async (req, res) => {
     const base = new Date(Math.max(r.expiryDate ? new Date(r.expiryDate).getTime() : 0, Date.now()));
     const periodEnd = new Date(base.getTime() + days * DAY);
 
-    const before = { plan: r.plan, expiryDate: r.expiryDate, isTrial: r.isTrial, paymentReceived: r.paymentReceived };
+    const before = { plan: r.plan, expiryDate: r.expiryDate, isTrial: r.isTrial, paymentReceived: r.paymentReceived, renewalRequest: r.renewalRequest?.toObject?.() || r.renewalRequest };
     r.plan = planDoc.name; r.expiryDate = periodEnd; r.isTrial = false; r.paymentReceived = true;
+    if (r.renewalRequest?.status === 'Pending') {
+      r.renewalRequest.status = 'Reviewed';
+      r.renewalRequest.reviewedAt = new Date();
+      r.renewalRequest.reviewedBy = req.superAdmin?._id;
+    }
     if (!r.startDate) r.startDate = base;
     await r.save();
 

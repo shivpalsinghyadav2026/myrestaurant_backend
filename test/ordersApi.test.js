@@ -6,6 +6,7 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 
 const User = require('../models/User');
+const Staff = require('../models/Staff');
 const Restaurant = require('../models/Restaurant');
 const Menu = require('../models/Menu');
 const Table = require('../models/Table');
@@ -29,6 +30,7 @@ class FakeQuery {
   sort(spec) { this.sortSpec = spec; return this; }
   skip(count) { this.offset = count; return this; }
   limit(count) { this.max = count; return this; }
+  async distinct(field) { return [...new Set((await this.getter()).map((document) => document[field]))]; }
 
   then(resolve, reject) {
     return Promise.resolve().then(this.getter).then((value) => {
@@ -158,6 +160,7 @@ test('orders and KOT APIs enforce pricing, roles, isolation, payments and audit 
 
   patch(User, 'findById', (id) => new FakeQuery(() => usersById.get(toId(id)) || null));
   patch(User, 'find', (filter) => new FakeQuery(() => users.filter((user) => matches(user, filter))));
+  patch(Staff, 'find', () => new FakeQuery(() => []));
   patch(User, 'findOneAndUpdate', (filter, update) => new FakeQuery(() => {
     const user = users.find((entry) => matches(entry, filter));
     return user ? applyUpdate(user, update) : null;
