@@ -217,8 +217,8 @@ exports.getTaxSettings = async (req, res) => {
 
 exports.updateTaxSettings = async (req, res) => {
   const taxRate = Number(req.body?.taxRate);
-  if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) {
-    return res.status(400).json({ success: false, code: 'INVALID_TAX_RATE', message: 'Tax rate must be between 0 and 100.' });
+    if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) {
+    return res.status(400).json({ success: false, code: 'INVALID_TAX_RATE', message: 'VAT rate must be between 0 and 100.' });
   }
 
   try {
@@ -325,7 +325,7 @@ exports.createOrder = async (req, res) => {
       }
 
       const items = await normalizeItems(req.body?.items, req.user.restaurant, session);
-      const totals = calculateTotals(items, discount, Number(restaurant.taxRate ?? 5));
+      const totals = calculateTotals(items, discount, Number(restaurant.taxRate ?? 13));
       const orderNumber = await Counter.nextCode(`order:${req.user.restaurant}`, 'ORD', session);
       const createdBy = req.user._id;
       const orderData = {

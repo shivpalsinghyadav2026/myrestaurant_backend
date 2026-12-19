@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Staff = require('../models/Staff');
 const Restaurant = require('../models/Restaurant');
+const Payment = require('../models/Payment');
 const { accessCheck } = require('../utils/subscription');
 const asyncHandler = require('../middleware/asyncHandler');
 
@@ -79,6 +80,13 @@ exports.profile = asyncHandler(async (req, res) => {
   if (!restaurant)
     return res.status(404).json({ success: false, message: 'Restaurant profile not found' });
 
+  const payments = req.user.role === 'owner'
+    ? await Payment.find({ restaurant: restaurant._id })
+      .sort({ createdAt: -1 })
+      .limit(20)
+      .select('invoiceNo type plan periodStart periodEnd amount gstAmount total mode reference note createdAt')
+    : [];
+
   const profileUser = req.accountType === 'staff'
     ? {
         id: req.user._id,
@@ -120,6 +128,7 @@ exports.profile = asyncHandler(async (req, res) => {
       status: restaurant.status,
       daysLeft: restaurant.daysLeft,
       renewalRequest: restaurant.renewalRequest,
+      payments,
       createdAt: restaurant.createdAt,
       updatedAt: restaurant.updatedAt,
     },

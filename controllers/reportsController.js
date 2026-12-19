@@ -16,20 +16,27 @@ const nepalDateKey = (date = new Date()) => {
   return `${values.year}-${values.month}-${values.day}`;
 };
 const nepalDayStart = (date = new Date()) => new Date(`${nepalDateKey(date)}T00:00:00+05:45`);
+const addCalendarDays = (dateKey, amount) => {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day + amount));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+};
+const startOfNepalDate = (dateKey) => new Date(`${dateKey}T00:00:00+05:45`);
 const range = (req) => {
   const now = new Date();
+  const todayKey = nepalDateKey(now);
   let from;
   if (req.query.from) {
-    from = new Date(req.query.from);
+    from = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from) ? startOfNepalDate(req.query.from) : new Date(req.query.from);
     if (Number.isNaN(from.getTime())) throw Object.assign(new Error('from date is invalid.'), { status: 400 });
   }
-  else if (req.query.range === 'today') { from = new Date(now); from.setHours(0,0,0,0); }
-  else if (req.query.range === 'yesterday') { from = new Date(now); from.setDate(from.getDate() - 1); from.setHours(0,0,0,0); }
-  else if (req.query.range === 'month') { from = new Date(now.getFullYear(), now.getMonth(), 1); }
-  else { from = new Date(now); from.setDate(from.getDate() - 6); from.setHours(0,0,0,0); }
-  const to = req.query.to ? new Date(req.query.to) : now;
+  else if (req.query.range === 'today') from = startOfNepalDate(todayKey);
+  else if (req.query.range === 'yesterday') from = startOfNepalDate(addCalendarDays(todayKey, -1));
+  else if (req.query.range === 'month') from = startOfNepalDate(`${todayKey.slice(0, 7)}-01`);
+  else from = startOfNepalDate(addCalendarDays(todayKey, -6));
+  let to = req.query.to ? (/^\d{4}-\d{2}-\d{2}$/.test(req.query.to) ? startOfNepalDate(addCalendarDays(req.query.to, 1)) : new Date(req.query.to)) : now;
   if (Number.isNaN(to.getTime())) throw Object.assign(new Error('to date is invalid.'), { status: 400 });
-  if (req.query.to && /^\d{4}-\d{2}-\d{2}$/.test(req.query.to)) to.setHours(23, 59, 59, 999);
+  if (req.query.to && /^\d{4}-\d{2}-\d{2}$/.test(req.query.to)) to = new Date(to.getTime() - 1);
   if (from && from > to) throw Object.assign(new Error('from must be earlier than to.'), { status: 400 });
   return { $gte: from, $lte: to };
 };
@@ -116,10 +123,11 @@ exports.auditLogs = async (req, res) => {
   if (req.query.method) filter.method = req.query.method;
   if (req.query.from || req.query.to) {
     filter.createdAt = {};
-    if (req.query.from) filter.createdAt.$gte = new Date(req.query.from);
+    if (req.query.from) filter.createdAt.$gte = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from) ? startOfNepalDate(req.query.from) : new Date(req.query.from);
     if (req.query.to) {
-      const to = new Date(req.query.to);
-      if (/^\d{4}-\d{2}-\d{2}$/.test(req.query.to)) to.setHours(23, 59, 59, 999);
+      let to = /^\d{4}-\d{2}-\d{2}$/.test(req.query.to)
+        ? new Date(startOfNepalDate(addCalendarDays(req.query.to, 1)).getTime() - 1)
+        : new Date(req.query.to);
       filter.createdAt.$lte = to;
     }
     if (Object.values(filter.createdAt).some((date) => Number.isNaN(date.getTime()))) return res.status(400).json({ success: false, message: 'Date filter is invalid.' });

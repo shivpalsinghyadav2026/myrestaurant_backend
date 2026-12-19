@@ -11,7 +11,7 @@ const normalizePhone = (value) => {
   return digits;
 };
 
-const validNepalMobile = (phone) => /^(?:96[12]|97[02456]|98[0124568])\d{7}$/.test(phone);
+const validNepalMobile = (phone) => /^9[78]\d{8}$/.test(phone);
 const validName = (name) => /^[\p{L}\p{M}][\p{L}\p{M}\s.'’\-]*$/u.test(String(name || '').trim());
 
 const publicStaff = (staff) => ({

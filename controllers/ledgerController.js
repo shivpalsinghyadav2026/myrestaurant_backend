@@ -13,7 +13,7 @@ const normalizePhone = (value) => {
   if (digits.startsWith('977') && digits.length === 13) digits = digits.slice(3);
   return digits;
 };
-const validNepalPhone = (phone) => /^(?:96[12]|97[02456]|98[0124568])\d{7}$/.test(phone);
+const validNepalPhone = (phone) => /^9[78]\d{8}$/.test(phone);
 const paymentStatusFor = (amountPaid, amountRefunded, grandTotal) => {
   const paid = money(amountPaid - amountRefunded);
   if (amountRefunded > 0 && paid <= 0) return 'Refunded';

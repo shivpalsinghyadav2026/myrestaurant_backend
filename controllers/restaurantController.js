@@ -9,6 +9,12 @@ const { DAY } = require('../utils/subscription');
 const { generateLoginId, generatePassword, loginLink } = require('../utils/credentials');
 
 const MODES = ['Online', 'Cash'];
+const normalizePhone = (value) => {
+  let digits = String(value || '').replace(/\D/g, '');
+  if (digits.startsWith('977') && digits.length === 13) digits = digits.slice(3);
+  return digits;
+};
+const validNepalMobile = (phone) => /^9[78]\d{8}$/.test(phone);
 const round2 = (n) => Math.round(n * 100) / 100;
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
@@ -53,12 +59,12 @@ const addRestaurant = async (req, res) => {
     const b = req.body || {};
     const restaurantName = String(b.restaurantName || '').trim();
     const ownerName = String(b.ownerName || '').trim();
-    const phone = String(b.phone || '').trim();
+    const phone = normalizePhone(b.phone);
     const email = String(b.email || '').trim().toLowerCase();
     const city = String(b.city || '').trim();
 
     if (!restaurantName || !ownerName || !phone || !email || !city) return fail(res, 400, 'Please fill all required fields');
-    if (!/^\d{10}$/.test(phone)) return fail(res, 400, 'Enter a valid 10-digit phone number');
+    if (!validNepalMobile(phone)) return fail(res, 400, 'Enter a valid Nepal mobile starting with 97 or 98, with or without +977.');
     if (!/^\S+@\S+\.\S+$/.test(email)) return fail(res, 400, 'Enter a valid email');
 
     const planDoc = await Plan.findOne({ name: b.plan, status: 'active' });
@@ -142,11 +148,11 @@ const updateRestaurant = async (req, res) => {
     const b = req.body || {};
     const next = {};
     ['restaurantName', 'ownerName', 'city', 'gst'].forEach((k) => { if (b[k] !== undefined) next[k] = String(b[k]).trim(); });
-    if (b.phone !== undefined) next.phone = String(b.phone).trim();
+    if (b.phone !== undefined) next.phone = normalizePhone(b.phone);
     if (b.email !== undefined) next.email = String(b.email).trim().toLowerCase();
 
     for (const k of ['restaurantName', 'ownerName', 'city']) if (next[k] !== undefined && !next[k]) return fail(res, 400, `${k} cannot be empty`);
-    if (next.phone !== undefined && !/^\d{10}$/.test(next.phone)) return fail(res, 400, 'Enter a valid 10-digit phone number');
+    if (next.phone !== undefined && !validNepalMobile(next.phone)) return fail(res, 400, 'Enter a valid Nepal mobile starting with 97 or 98, with or without +977.');
     if (next.email !== undefined && !/^\S+@\S+\.\S+$/.test(next.email)) return fail(res, 400, 'Enter a valid email');
 
     const dup = [];

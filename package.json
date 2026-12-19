@@ -1,7 +1,7 @@
 {
-  "name": "myrestaurant_backend",
+  "name": "resto-pos-backend",
   "version": "1.0.0",
-  "description": "My Restaurant Backend API",
+  "description": "Resto POS API for restaurant operations",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
